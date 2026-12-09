@@ -1,0 +1,101 @@
+competences :
+- PV
+- force
+- portée
+- vitesse de regeneration
+- defense
+- vitesse d'attaque
+- elements
+
+elements
+
+- **Feu** (type fort : Terre ; type faible : Eau)
+- **Eau** (type fort : Feu ; type faible : Glace)
+- **Terre** (type fort : Glace ; type faible : Feu)
+- **Glace** (type fort : Eau ; type faible : Terre)
+
+inventaire (ce que le joueur a sur lui (menu inventaire))
+
+objets : 
+- potions :
+    - vitesse
+    - soin
+    - force
+    - defense
+    - antidote (pour chaque element)
+- armures (casque, bustier, jambe) :
+    - ecuyer
+    - chevalier
+    - royale
+- armes :
+    - epéé (attaque rapide)
+    - hache (ataque lente mais forte)
+    - lance (attaque de loin)
+
+animeaux :
+
+position
+PV
+chevauchables
+xp
+
+(biome foret) - terre
+- cheval
+- vache
+- cochon
+- loups
+- moutons
+(biome desert) - feu
+- elephant
+- lions
+- giraffes
+- zebre
+(biome mer) - Eau
+- dauphins
+- crabes geants
+- baleines
+- poissons
+- requins
+(biome montagne) - glace
+- cerfs
+- ours
+- pinguins
+- lynx
+
+heros :
+
+bases :de 50 a 200
+- PV
+- force
+- portée
+- vitesse de regeneration
+- defense
+- vitesse d'attaque
+- elements
+
+bonus :
+- armures
+- armes
+
+position
+xp (actuel et max)
+nom
+niveau
+
+monstres : les memes partous mais avec un element different selon les biomes
+
+Pv
+force
+vitesse de regeneration
+defense
+vitesse d'attaque
+elements
+
+- gobelins
+- geants
+- sorcieres
+- squelettes
+- dragons
+
+
+pnj : on s'en bats les couilles + matteo + discussions (message)
