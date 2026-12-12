@@ -24,13 +24,35 @@ mod personnages{
     pub mod pnj;
 }
 
-use arsenal::elements::{multiplicateur, nom_element, Element};
+use arsenal::inventaire::Inventaire;
+use arsenal::objets::{Arme, Objet, Potion};
 
 fn main() {
-    let feu = Element::Feu;
-    let eau = Element::Eau;
-    let terre = Element::Terre;
-    println!("{} contre {} : x{}", nom_element(&eau), nom_element(&feu), multiplicateur(&eau, &feu));
-    println!("{} contre {} : x{}", nom_element(&feu), nom_element(&eau), multiplicateur(&feu, &eau));
-    println!("{} contre {} : x{}", nom_element(&terre), nom_element(&terre), multiplicateur(&terre, &terre));
+    let mut inventaire = Inventaire::new();
+
+    // Test d'ajouter : 21 potions dans un sac de 20 places.
+    for i in 1..=21 {
+        match inventaire.ajouter(Objet::Potion(Potion::Soin)) {
+            Ok(()) => {}
+            Err(message) => println!("Potion {} : {}", i, message),
+        }
+    }
+    println!("Objets dans le sac : {}", inventaire.sac.len());
+
+    // Test de retirer : un index valide, puis un index trop grand.
+    match inventaire.retirer(0) {
+        Ok(_) => println!("Objet 0 retiré"),
+        Err(message) => println!("Erreur : {}", message),
+    }
+    match inventaire.retirer(50) {
+        Ok(_) => println!("Objet 50 retiré"),
+        Err(message) => println!("Erreur : {}", message),
+    }
+    println!("Objets dans le sac : {}", inventaire.sac.len());
+
+    // Le sac a une place libre : on peut ajouter une hache.
+    match inventaire.ajouter(Objet::Arme(Arme::Hache)) {
+        Ok(()) => println!("Hache ajoutée"),
+        Err(message) => println!("Erreur : {}", message),
+    }
 }
