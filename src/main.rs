@@ -16,11 +16,14 @@ mod mode_de_jeu{
 }
 
 mod monde{
+    pub mod biomes;
     pub mod donjons;
 }
 
 mod personnages{
+    pub mod animaux;
     pub mod heros;
+    pub mod monstre;
     pub mod pnj;
 }
 
