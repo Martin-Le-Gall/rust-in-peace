@@ -17,7 +17,7 @@ mod mode_de_jeu{
 
 mod monde{
     pub mod biomes;
-    pub mod donjons;
+    pub mod carte;
 }
 
 mod personnages{
@@ -27,35 +27,25 @@ mod personnages{
     pub mod pnj;
 }
 
-use arsenal::inventaire::Inventaire;
-use arsenal::objets::{Arme, Objet, Potion};
+use arsenal::elements::Element;
+use fonctionnement::affichage::{afficher_carte, afficher_evenement, lire_action};
+use mode_de_jeu::deplacement::{deplacer, Action};
+use monde::carte::Carte;
+use personnages::heros::Heros;
 
 fn main() {
-    let mut inventaire = Inventaire::new();
+    let carte = Carte::charger();
+    let mut heros = Heros::new("Héros", Element::Feu, carte.depart);
 
-    // Test d'ajouter : 21 potions dans un sac de 20 places.
-    for i in 1..=21 {
-        match inventaire.ajouter(Objet::Potion(Potion::Soin)) {
-            Ok(()) => {}
-            Err(message) => println!("Potion {} : {}", i, message),
+    loop {
+        afficher_carte(&carte, heros.position);
+        match lire_action() {
+            Action::Bouger(direction) => {
+                let evenement = deplacer(&mut heros, direction, &carte);
+                afficher_evenement(&evenement);
+            }
+            Action::Monter | Action::Descendre => {}
+            Action::Quitter => break,
         }
-    }
-    println!("Objets dans le sac : {}", inventaire.sac.len());
-
-    // Test de retirer : un index valide, puis un index trop grand.
-    match inventaire.retirer(0) {
-        Ok(_) => println!("Objet 0 retiré"),
-        Err(message) => println!("Erreur : {}", message),
-    }
-    match inventaire.retirer(50) {
-        Ok(_) => println!("Objet 50 retiré"),
-        Err(message) => println!("Erreur : {}", message),
-    }
-    println!("Objets dans le sac : {}", inventaire.sac.len());
-
-    // Le sac a une place libre : on peut ajouter une hache.
-    match inventaire.ajouter(Objet::Arme(Arme::Hache)) {
-        Ok(()) => println!("Hache ajoutée"),
-        Err(message) => println!("Erreur : {}", message),
     }
 }
