@@ -12,7 +12,6 @@ pub enum Biome {
 }
 
 impl Biome {
-    /// Renvoie le nom du biome, pour l'affichage.
     pub fn nom(&self) -> &'static str {
         match self {
             Biome::Foret => "Forêt",
@@ -36,9 +35,9 @@ impl Biome {
     pub fn difficulte(&self) -> u32 {
         match self {
             Biome::Foret => 1,
-            Biome::Desert => 2,
+            Biome::Montagne => 2,
             Biome::Mer => 3,
-            Biome::Montagne => 4,
+            Biome::Desert => 4,
         }
     }
 

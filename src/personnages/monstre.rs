@@ -14,7 +14,6 @@ pub enum TypeMonstre {
 }
 
 impl TypeMonstre {
-    /// Renvoie le nom du monstre, pour l'affichage.
     pub fn nom(&self) -> &'static str {
         match self {
             TypeMonstre::Gobelin => "Gobelin",
@@ -25,11 +24,11 @@ impl TypeMonstre {
         }
     }
 
-    /// Expérience du monstre dans la Forêt (biome le plus simple).
+    /// Expérience des monstres dans la Forêt (biome le plus simple).
     pub fn xp_base(&self) -> u32 {
         match self {
-            TypeMonstre::Gobelin => 15,
-            TypeMonstre::Squelette => 20,
+            TypeMonstre::Squelette => 15,
+            TypeMonstre::Gobelin => 20,
             TypeMonstre::Sorciere => 30,
             TypeMonstre::Geant => 50,
             TypeMonstre::Dragon => 100,
