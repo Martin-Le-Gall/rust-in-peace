@@ -34,7 +34,7 @@ use monde::carte::Carte;
 use personnages::heros::Heros;
 
 fn main() {
-    let carte = Carte::charger();
+    let carte = Carte::new();
     let mut heros = Heros::new("Héros", Element::Feu, carte.depart);
 
     loop {

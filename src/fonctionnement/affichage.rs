@@ -2,27 +2,36 @@
 use std::io;
 
 use crate::mode_de_jeu::deplacement::{Action, Direction, Evenement, Position};
-use crate::monde::carte::{biome_en, Carte, Case, HAUTEUR, LARGEUR};
+use crate::monde::carte::{biome_en, Carte, HAUTEUR, LARGEUR};
 
-/// Caractère qui représente un terrain à l'écran.
-fn symbole(case: Case) -> char {
-    match case {
-        Case::Herbe => '.',
-        Case::Arbre => 'T',
-        Case::Sable => 's',
-        Case::Cactus => 'C',
-        Case::Plage => ',',
-        Case::Eau => '~',
-        Case::Neige => '*',
-        Case::Rocher => '^',
+/// Largeur de la partie de la carte visible à l'écran, en cases.
+const FENETRE_LARGEUR: i32 = 60;
+/// Hauteur de la partie de la carte visible à l'écran, en cases.
+const FENETRE_HAUTEUR: i32 = 20;
+
+/// Première case visible sur un axe : la fenêtre est centrée sur le héros,
+/// sans dépasser les bords de la carte.
+fn debut_fenetre(centre: i32, taille_fenetre: i32, taille_carte: i32) -> i32 {
+    let debut = centre - taille_fenetre / 2;
+    let debut_max = taille_carte - taille_fenetre;
+    if debut < 0 {
+        0
+    } else if debut > debut_max {
+        debut_max
+    } else {
+        debut
     }
 }
 
-/// Affiche la carte, avec le héros (`@`), Matteo (`M`) et le repaire du dragon (`D`).
+/// Affiche la partie de la carte autour du héros (`@`), avec Matteo (`M`)
+/// et le repaire du dragon (`D`) s'ils sont dans la fenêtre.
 pub fn afficher_carte(carte: &Carte, heros: Position) {
-    for y in 0..HAUTEUR {
+    let debut_x = debut_fenetre(heros.x, FENETRE_LARGEUR, LARGEUR as i32);
+    let debut_y = debut_fenetre(heros.y, FENETRE_HAUTEUR, HAUTEUR as i32);
+
+    for y in debut_y..debut_y + FENETRE_HAUTEUR {
         let mut ligne = String::new();
-        for x in 0..LARGEUR {
+        for x in debut_x..debut_x + FENETRE_LARGEUR {
             let position = Position { x, y };
             let caractere = if position == heros {
                 '@'
@@ -32,7 +41,7 @@ pub fn afficher_carte(carte: &Carte, heros: Position) {
                 'D'
             } else {
                 match carte.case(position) {
-                    Some(case) => symbole(case),
+                    Some(case) => case.symbole(),
                     None => ' ',
                 }
             };
@@ -40,7 +49,12 @@ pub fn afficher_carte(carte: &Carte, heros: Position) {
         }
         println!("{}", ligne);
     }
-    println!("Biome : {}", biome_en(heros).nom());
+
+    let biome = match biome_en(carte, heros) {
+        Some(biome) => biome.nom(),
+        None => "—",
+    };
+    println!("Position : ({}, {})   Biome : {}", heros.x, heros.y, biome);
 }
 
 /// Lit une touche au clavier et la traduit en action.

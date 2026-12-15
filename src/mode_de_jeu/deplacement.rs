@@ -51,10 +51,16 @@ pub enum Evenement {
 }
 
 /// Indique si on peut entrer sur cette case, à pied (`None`) ou avec la monture donnée.
+///
+/// Le dauphin nage dans l'eau et touche la plage et les pontons, où l'on monte et descend.
+/// Les autres montures vont partout où l'on peut marcher.
 pub fn case_franchissable(case: Case, monture: Option<&Espece>) -> bool {
     match monture {
-        Some(Espece::Dauphin) => case == Case::Eau || case == Case::Plage,
-        _ => case == Case::Herbe || case == Case::Sable || case == Case::Plage || case == Case::Neige,
+        Some(Espece::Dauphin) => match case {
+            Case::Eau | Case::Plage | Case::Ponton => true,
+            _ => false,
+        },
+        _ => case.est_praticable(),
     }
 }
 
