@@ -72,6 +72,7 @@ impl Espece {
     }
 
     /// Indique si l'animal attaque le héros (un prédateur par biome).
+    /// Seuls ces animaux se combattent : les autres ne peuvent pas être attaqués.
     pub fn est_agressif(&self) -> bool {
         match self {
             Espece::Loup | Espece::Lion | Espece::Requin | Espece::Ours => true,
@@ -89,64 +90,38 @@ impl Espece {
         }
     }
 
-    /// Expérience de l'animal : elle indique sa difficulté,
-    /// et c'est ce que gagne le héros en le battant.
-    pub fn xp(&self) -> u32 {
+    /// Expérience gagnée par le héros en battant l'animal.
+    /// "None" pour un animal passif, qui ne se combat pas.
+    pub fn xp(&self) -> Option<u32> {
         match self {
-            Espece::Cheval => 5,
-            Espece::Vache => 4,
-            Espece::Cochon => 3,
-            Espece::Loup => 20,
-            Espece::Mouton => 3,
-            Espece::Elephant => 10,
-            Espece::Lion => 50,
-            Espece::Girafe => 8,
-            Espece::Zebre => 6,
-            Espece::Dauphin => 8,
-            Espece::CrabeGeant => 10,
-            Espece::Baleine => 15,
-            Espece::Poisson => 1,
-            Espece::Requin => 90,
-            Espece::Cerf => 8,
-            Espece::Ours => 140,
-            Espece::Pingouin => 3,
-            Espece::Lynx => 7,
+            Espece::Loup => Some(20),
+            Espece::Ours => Some(50),
+            Espece::Requin => Some(90),
+            Espece::Lion => Some(140),
+            _ => None,
         }
     }
 
-    /// Statistiques de l'espèce. Les animaux passifs n'attaquent pas :
-    /// leur force, leur portée et leur vitesse d'attaque valent 0.
-    pub fn competences(&self) -> Competences {
+    /// Statistiques de combat de l'espèce.
+    /// "None" pour un animal passif, qui ne se combat pas.
+    pub fn competences(&self) -> Option<Competences> {
         // (pv, force, defense, vitesse d'attaque)
         let (pv, force, defense, vitesse_attaque) = match self {
-            Espece::Cheval => (80.0, 0, 5, 0),
-            Espece::Vache => (70.0, 0, 5, 0),
-            Espece::Cochon => (50.0, 0, 3, 0),
             Espece::Loup => (60.0, 50, 5, 80),
-            Espece::Mouton => (40.0, 0, 3, 0),
-            Espece::Elephant => (200.0, 0, 20, 0),
-            Espece::Lion => (120.0, 90, 10, 90),
-            Espece::Girafe => (120.0, 0, 8, 0),
-            Espece::Zebre => (90.0, 0, 6, 0),
-            Espece::Dauphin => (100.0, 0, 8, 0),
-            Espece::CrabeGeant => (150.0, 0, 30, 0),
-            Espece::Baleine => (400.0, 0, 25, 0),
-            Espece::Poisson => (10.0, 0, 0, 0),
+            Espece::Ours => (120.0, 90, 10, 90),
             Espece::Requin => (180.0, 130, 15, 100),
-            Espece::Cerf => (90.0, 0, 6, 0),
-            Espece::Ours => (260.0, 170, 25, 70),
-            Espece::Pingouin => (30.0, 0, 3, 0),
-            Espece::Lynx => (70.0, 0, 5, 0),
+            Espece::Lion => (260.0, 170, 25, 70),
+            _ => return None,
         };
-        Competences {
+        Some(Competences {
             pv,
             force,
-            portee: if self.est_agressif() { 1 } else { 0 },
+            portee: 1,
             regeneration: 1,
             defense,
             vitesse_attaque,
             element: self.biome().element(),
-        }
+        })
     }
 }
 
@@ -154,20 +129,23 @@ impl Espece {
 pub struct Animal {
     pub espece: Espece,
     pub position: Position,
-    pub competences: Competences,
-    pub xp: u32,
+    /// Statistiques de combat : "None" pour un animal passif.
+    pub competences: Option<Competences>,
 }
 
 impl Animal {
     /// Crée un animal de l'espèce donnée, avec les stats de son espèce.
     pub fn new(espece: Espece, position: Position) -> Self {
         let competences = espece.competences();
-        let xp = espece.xp();
         Self {
             espece,
             position,
             competences,
-            xp,
         }
+    }
+
+    /// Expérience gagnée en battant l'animal ("None" s'il est passif).
+    pub fn xp(&self) -> Option<u32> {
+        self.espece.xp()
     }
 }
