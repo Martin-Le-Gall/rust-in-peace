@@ -3,7 +3,7 @@
 use crate::arsenal::elements::Element;
 
 /// Les quatre biomes de la carte.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum Biome {
     Foret,
     Desert,

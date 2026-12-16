@@ -1,3 +1,9 @@
+// Les fonctions de dessin prennent beaucoup de coordonnées (case, pixels, temps...) :
+// les regrouper dans des structures compliquerait le code pour rien.
+#![allow(clippy::too_many_arguments)]
+// On garde les `if` imbriqués, plus lisibles que leur version fusionnée (`if let ... && ...`).
+#![allow(clippy::collapsible_if)]
+
 mod arsenal {
     pub mod elements;
     pub mod competences;
@@ -5,47 +11,43 @@ mod arsenal {
     pub mod objets;
 }
 
-mod fonctionnement{
-    pub mod affichage;
+mod fonctionnement {
+    pub mod graphique;
+    pub mod messages;
+    pub mod pixels;
     pub mod sauvegarde;
+    pub mod terminal;
 }
 
 mod mode_de_jeu{
     pub mod combat;
     pub mod deplacement;
+    pub mod parties;
 }
 
 mod monde{
     pub mod biomes;
     pub mod carte;
+    pub mod interieurs;
 }
 
 mod personnages{
     pub mod animaux;
+    pub mod boss;
     pub mod heros;
     pub mod monstre;
     pub mod pnj;
 }
 
-use arsenal::elements::Element;
-use fonctionnement::affichage::{afficher_carte, afficher_evenement, lire_action};
-use mode_de_jeu::deplacement::{deplacer, Action};
-use monde::carte::Carte;
-use personnages::heros::Heros;
+use fonctionnement::{graphique, terminal};
+use macroquad::Window;
 
+/// Lance le jeu : dans une fenêtre par défaut, ou dans le terminal avec `cargo run -- terminal`.
 fn main() {
-    let carte = Carte::new();
-    let mut heros = Heros::new("Héros", Element::Feu, carte.depart);
-
-    loop {
-        afficher_carte(&carte, heros.position);
-        match lire_action() {
-            Action::Bouger(direction) => {
-                let evenement = deplacer(&mut heros, direction, &carte);
-                afficher_evenement(&evenement);
-            }
-            Action::Monter | Action::Descendre => {}
-            Action::Quitter => break,
-        }
+    let mode = std::env::args().nth(1);
+    if mode == Some(String::from("terminal")) {
+        terminal::jouer();
+    } else {
+        Window::from_config(graphique::configuration(), graphique::jouer());
     }
 }

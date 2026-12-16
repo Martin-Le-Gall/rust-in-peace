@@ -5,9 +5,17 @@ use crate::arsenal::elements::Element;
 use crate::arsenal::inventaire::Inventaire;
 use crate::mode_de_jeu::deplacement::Position;
 use crate::personnages::animaux::Animal;
+use crate::personnages::monstre::Monstre;
 
 /// Xp à atteindre pour passer du niveau 1 au niveau 2.
 const XP_MAX_DEPART: u32 = 100;
+
+/// Ce sur quoi le héros peut être monté.
+pub enum Monture {
+    Animal(Animal),
+    /// Un bug (volontaire) : Monter oublie de vérifier que la cible est un animal.
+    Mathis(Monstre),
+}
 
 /// Le personnage du joueur.
 pub struct Heros {
@@ -23,8 +31,8 @@ pub struct Heros {
     /// Stats de base, sans les bonus de l'équipement.
     pub competences: Competences,
     pub inventaire: Inventaire,
-    /// Animal monté par le héros : `None` s'il est à pied.
-    pub monture: Option<Animal>,
+    /// Monture du héros : `None` s'il est à pied.
+    pub monture: Option<Monture>,
 }
 
 impl Heros {
@@ -122,19 +130,30 @@ impl Heros {
         defense
     }
 
-    /// Fait monter le héros sur un animal.
+    /// Fait monter le héros sur une monture.
     ///
-    /// Renvoie l'animal en erreur s'il ne se monte pas ou si le héros a déjà une monture.
-    pub fn monter(&mut self, animal: Animal) -> Result<(), Animal> {
-        if !animal.espece.est_chevauchable() || self.monture.is_some() {
-            return Err(animal);
+    /// Renvoie la monture en erreur si le héros en a déjà une, ou si c'est un animal
+    /// qui ne se monte pas. (Le bug : rien n'est vérifié pour un monstre.)
+    pub fn monter(&mut self, monture: Monture) -> Result<(), Monture> {
+        if self.monture.is_some() {
+            return Err(monture);
         }
-        self.monture = Some(animal);
+        if let Monture::Animal(animal) = &monture {
+            if !animal.espece.est_chevauchable() {
+                return Err(monture);
+            }
+        }
+        self.monture = Some(monture);
         Ok(())
     }
 
-    /// Fait descendre le héros de sa monture et renvoie l'animal (`None` s'il était à pied).
-    pub fn descendre(&mut self) -> Option<Animal> {
+    /// Fait descendre le héros de sa monture et la renvoie (`None` s'il était à pied).
+    pub fn descendre(&mut self) -> Option<Monture> {
         self.monture.take()
+    }
+
+    /// Le héros est-il sur les épaules de Mathis ?
+    pub fn est_sur_mathis(&self) -> bool {
+        matches!(self.monture, Some(Monture::Mathis(_)))
     }
 }

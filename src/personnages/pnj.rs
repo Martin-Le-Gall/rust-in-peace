@@ -43,13 +43,26 @@ impl Pnj {
 }
 
 /// Situations loufoques dans lesquelles on peut croiser Matteo.
+#[derive(Clone, Copy, PartialEq)]
 pub enum SituationMatteo {
     CoinceDansUnArbre,
     VendeurDeCailloux,
     DuelAvecUnPingouin,
     PerduDansLeDesert,
     SurUneBaleine,
+    /// Il traverse le coin en courant, un animal du biome à ses trousses.
+    PoursuiviParUnAnimal,
 }
+
+/// Toutes les situations de Matteo.
+pub const SITUATIONS_MATTEO: [SituationMatteo; 6] = [
+    SituationMatteo::CoinceDansUnArbre,
+    SituationMatteo::VendeurDeCailloux,
+    SituationMatteo::DuelAvecUnPingouin,
+    SituationMatteo::PerduDansLeDesert,
+    SituationMatteo::SurUneBaleine,
+    SituationMatteo::PoursuiviParUnAnimal,
+];
 
 impl SituationMatteo {
     /// Messages de Matteo dans cette situation.
@@ -65,15 +78,19 @@ impl SituationMatteo {
             ],
             SituationMatteo::DuelAvecUnPingouin => vec![
                 "Recule, il est plus dangereux qu'il n'en a l'air.",
-                "On se bat pour le dernier poisson. Il mène deux manches à zéro.",
+                "On se bat pour le dernier poisson. Il mène deux manches à zéro. Aïe ! Trois.",
             ],
             SituationMatteo::PerduDansLeDesert => vec![
                 "La mer, c'est par là ? On m'avait dit qu'il y avait une plage...",
-                "J'ai pris mon maillot, ma serviette, mais pas d'eau. Erreur de débutant.",
+                "Je te présente Kevin. Il ne parle pas beaucoup, mais il bronze bien. Enfin, il reste vert.",
             ],
             SituationMatteo::SurUneBaleine => vec![
-                "Salut ! Je te présente Gérard, ma baleine.",
-                "Elle ne m'obéit pas, mais on va quelque part, c'est sûr.",
+                "AAAH ! Gérard ! C'est moi, Matteo ! Ne m'avale pas !",
+                "Je voulais juste lui faire un câlin... elle l'a très mal pris.",
+            ],
+            SituationMatteo::PoursuiviParUnAnimal => vec![
+                "Pas le temps de discuter ! COURS !",
+                "Je lui ai juste dit qu'il était mignon !",
             ],
         }
     }

@@ -3,7 +3,7 @@
 use crate::arsenal::objets::{Arme, Armure, Emplacement, Objet};
 
 /// Nombre maximum d'objets dans le sac.
-const TAILLE_MAX_SAC: usize = 20;
+pub const TAILLE_MAX_SAC: usize = 20;
 
 /// Le sac du héros et l'équipement qu'il porte.
 pub struct Inventaire {

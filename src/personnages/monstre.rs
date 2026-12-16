@@ -4,13 +4,15 @@ use crate::arsenal::competences::Competences;
 use crate::mode_de_jeu::deplacement::Position;
 use crate::monde::biomes::Biome;
 
-/// Les cinq types de monstres.
+/// Les types de monstres.
 pub enum TypeMonstre {
     Gobelin,
     Geant,
     Sorciere,
     Squelette,
     Dragon,
+    /// Le boss de la tour de Soulaire-et-Bourg : très grand, mais presque inoffensif.
+    Mathis,
 }
 
 impl TypeMonstre {
@@ -21,6 +23,7 @@ impl TypeMonstre {
             TypeMonstre::Sorciere => "Sorcière",
             TypeMonstre::Squelette => "Squelette",
             TypeMonstre::Dragon => "Dragon",
+            TypeMonstre::Mathis => "Mathis",
         }
     }
 
@@ -32,6 +35,7 @@ impl TypeMonstre {
             TypeMonstre::Sorciere => 30,
             TypeMonstre::Geant => 50,
             TypeMonstre::Dragon => 100,
+            TypeMonstre::Mathis => 10,
         }
     }
 }
@@ -58,6 +62,7 @@ impl Monstre {
             TypeMonstre::Sorciere => (60.0, 70, 4, 2, 5, 70),
             TypeMonstre::Geant => (200.0, 95, 2, 2, 20, 50),
             TypeMonstre::Dragon => (300.0, 110, 3, 5, 28, 70),
+            TypeMonstre::Mathis => (150.0, 5, 2, 0, 10, 60),
         };
 
         let m = biome.multiplicateur();
@@ -78,6 +83,19 @@ impl Monstre {
             position,
             competences,
             xp,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mathis_fait_tres_peu_de_degats_dans_tous_les_biomes() {
+        for biome in [Biome::Foret, Biome::Desert, Biome::Mer, Biome::Montagne] {
+            let mathis = Monstre::new(TypeMonstre::Mathis, biome, Position { x: 0, y: 0 });
+            assert!(mathis.competences.force <= 15);
         }
     }
 }

@@ -1,0 +1,85 @@
+# Rust in Peace
+
+RPG en Rust (macroquad 0.4, édition 2024) de Martin et Hugo, pour le cours ESEO
+« Programmation sûre et efficace ». Deux modes : fenêtre graphique (pixel art vu de dessus)
+et terminal.
+
+## Comment travailler ici
+
+- Martin débute en Rust : explique en français, avec le tutoiement, par petites étapes. Cite le
+  cours (« Ch.X – Titre ») et signale toute notion hors cours par « Nouveauté ».
+- Ne modifie pas le code sans en parler d'abord, sauf si Martin demande explicitement de tout faire.
+- Hugo écrit `arsenal/*`, `personnages/{animaux, heros, monstre, pnj}.rs` : préviens Martin
+  quand tu touches à ces fichiers, pour qu'il le dise à Hugo.
+- Après chaque étape : `cargo check`, puis `cargo test`, `cargo clippy`, `cargo run`.
+
+## Règles du code
+
+1. La logique est séparée de l'affichage. Seuls `graphique.rs` et `pixels.rs` parlent en pixels.
+2. Les touches du clavier deviennent une `enum Action`, et chaque action renvoie un `Evenement`.
+3. Les positions se comptent en cases (`Position { x, y }`).
+4. Chaque information vit à un seul endroit.
+5. On utilise `Result` et `Option` (pas de `unwrap` sur des données du joueur), `&` pour lire,
+   `&mut` pour modifier.
+6. On met `pub` seulement quand c'est nécessaire.
+7. Les noms sont en français, sans accents, et les commentaires sont courts.
+8. Pas de sur-architecture.
+9. On évite `_ =>` sur les enums du jeu : le compilateur doit signaler chaque `match` à compléter.
+10. Clippy : `too_many_arguments` et `collapsible_if` sont autorisés dans `main.rs`.
+    Les avertissements qui restent viennent du code de combat et d'inventaire, pas encore utilisé.
+
+## État d'avancement
+
+Ce qui est fait :
+
+- **Carte du monde :** 500 × 272 cases, 4 biomes, villages, 357 maisons tirées de modèles
+  (`Modele`). Les mobs se déplacent au hasard sans quitter leur biome.
+- **Chez Dimitri :** l'intérieur de sa tour (une vapoteuse géante) est une pièce posée dans la mer,
+  en (5, 258). On y est téléporté par la porte de la tour.
+- **Tours de boss :** une à Corné, une à Soulaire-et-Bourg. Leur salle est une carte à part,
+  `Lieu::Tour(n)`. Chaque lieu a ses propres monstres, animaux et PNJ : on les échange avec
+  `std::mem::swap` en changeant de lieu.
+- **Montures :** animaux chevauchables. Il y a aussi le bug volontaire qui permet de monter sur Mathis.
+- **Sauvegarde :** un fichier texte par héros dans `sauvegardes/`. Elle garde la position, le niveau,
+  l'xp et les stats. Si le héros est dans une tour, on enregistre la case devant sa porte.
+
+Ce qui reste à faire :
+
+- Le combat : `combat.rs` est vide, et `Evenement::Combat` / `CombatBoss` affichent seulement un texte.
+- L'inventaire en jeu.
+- Sauvegarder le lieu, la monture et l'inventaire.
+
+## Personnages
+
+| Qui | Où | Notes |
+|-----|----|-------|
+| Dimitri, Hugo, Martin | départs : tour de Dimitri, Soulaire, Corné | les trois héros jouables |
+| Matteo | un peu partout | PNJ loufoque qui surgit près du héros à chaque changement de biome et toutes les minutes ; parfois poursuivi par un animal |
+| Brieuc Plantadinho | `carte.repaire_dragon` (437, 77), au sommet de l'arène de la citadelle de l'ESEO | boss final (`personnages/boss.rs`) : PV 600, Force 160, Portée 3, Régén 5, Défense 35, Vitesse 70, XP 500, élément Feu ; « Souffle de feu » (portée 3) et « Poing de fer » (portée 1, plus fort) ; il vole et crache du feu |
+| Mathis | `Lieu::Tour(1)`, en (7, 3) | `TypeMonstre::Mathis` : PV 150, Force 5 ; il répète « Je suis grand ! ». Avec M à côté de lui, on monte sur ses épaules (bug volontaire) : pas de 2 cases, il enjambe clôtures et rivières, et crie tous les 10 pas |
+
+## Cases et symboles
+
+Le tableau complet des cases du monde est en tête de `src/monde/carte.rs`. Voici celles ajoutées pour les boss :
+
+| Symbole | Case | Praticable | Où |
+|---------|------|------------|----|
+| `K` | `Donjon` (tour de boss, 3 × 2 cases) | non | monde : Corné x 92–94, y 140–141 ; Soulaire x 222–224, y 92–93 |
+| `k` | `EntreeDonjon` (porte : on entre) | oui | (93, 141) et (223, 93) ; on ressort devant, en `tour_corne` (93, 142) ou `tour_soulaire` (223, 94) |
+| `t` | `Tapis` | oui | salle des tours (`monde/interieurs.rs`, 15 × 11) |
+| `Q` | `Trone` | non | salle des tours |
+| `i` | `Torche` | non | salle des tours |
+| `E` | `Sortie` (porte : on sort) | oui | salle des tours ; on arrive en (7, 9) |
+
+Le symbole des meubles de chez Dimitri (`Case::Meuble`) est devenu `j`, pour laisser `k` aux tours.
+
+## Organisation
+
+- `monde/` : `carte.rs` (le plan du monde, `Carte::depuis_plan`, les maisons, chez Dimitri),
+  `interieurs.rs` (salle des tours), `biomes.rs`.
+- `mode_de_jeu/` : `parties.rs` (`Partie`, `Lieu`, Matteo, peuplement), `deplacement.rs`
+  (actions, déplacements, montures, mobs), `combat.rs` (vide).
+- `personnages/` : héros, monstres, animaux, PNJ, boss.
+- `fonctionnement/` : `graphique.rs` (boucle de jeu et dessin ; `graphique/menu.rs`,
+  `graphique/inventaire.rs`), `pixels.rs` (tout le pixel art, dessiné par le code), `terminal.rs`,
+  `messages.rs` (les textes communs aux deux modes), `sauvegarde.rs`.

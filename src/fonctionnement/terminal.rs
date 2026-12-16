@@ -1,0 +1,152 @@
+//! Version terminal du jeu : la carte en caractères, les actions au clavier avec Entrée.
+use std::io;
+
+use crate::fonctionnement::messages::{texte_evenement, texte_position};
+use crate::fonctionnement::sauvegarde;
+use crate::mode_de_jeu::deplacement::{deplacer_mobs, Action, Direction, Position};
+use crate::mode_de_jeu::parties::{Partie, Personnage, PERSONNAGES};
+use crate::monde::carte::coin_vue;
+
+/// Largeur de la partie de la carte visible à l'écran, en cases.
+const VUE_LARGEUR: i32 = 60;
+/// Hauteur de la partie de la carte visible à l'écran, en cases.
+const VUE_HAUTEUR: i32 = 20;
+/// Nombre d'actions entre deux apparitions de Matteo près du héros.
+const ACTIONS_ENTRE_MATTEO: u32 = 40;
+/// Après un changement de biome, Matteo ne revient pas avant ce nombre d'actions.
+const ACTIONS_MIN_MATTEO: u32 = 5;
+
+/// Lance une partie dans le terminal, jusqu'à ce que le joueur quitte.
+/// La progression du héros est reprise au début et enregistrée à la fin.
+pub fn jouer() {
+    let personnage = match choisir_personnage() {
+        Some(personnage) => personnage,
+        None => return,
+    };
+    let mut partie = Partie::new(personnage);
+    match sauvegarde::charger(&mut partie) {
+        Ok(true) => println!("Partie reprise : niveau {}.", partie.heros.niveau),
+        Ok(false) => println!("Nouvelle partie : départ à {}.", partie.personnage.lieu_de_depart()),
+        Err(erreur) => println!("{} (nouvelle partie)", erreur),
+    }
+    let mut depuis_matteo = 0;
+    let mut dernier_biome = partie.biome_du_heros();
+    loop {
+        // Au tour par tour, Matteo court d'une case à chaque action, et surgit près du héros
+        // à chaque changement de biome ou toutes les quelques actions.
+        partie.avancer_poursuite();
+        deplacer_mobs(&mut partie);
+        depuis_matteo += 1;
+        let biome = partie.biome_du_heros();
+        let change_de_biome = match (dernier_biome, biome) {
+            (Some(avant), Some(maintenant)) => avant != maintenant,
+            _ => false,
+        };
+        if biome.is_some() {
+            dernier_biome = biome;
+        }
+        if depuis_matteo >= ACTIONS_ENTRE_MATTEO || (change_de_biome && depuis_matteo >= ACTIONS_MIN_MATTEO) {
+            depuis_matteo = 0;
+            if let Some(evenement) = partie.faire_apparaitre_matteo() {
+                println!("{}", texte_evenement(&evenement, &partie));
+            }
+        }
+        afficher_carte(&partie);
+        match partie.executer(lire_action()) {
+            Some(evenement) => {
+                let texte = texte_evenement(&evenement, &partie);
+                if !texte.is_empty() {
+                    println!("{}", texte);
+                }
+            }
+            None => break,
+        }
+    }
+    match sauvegarde::enregistrer(&partie) {
+        Ok(()) => println!("Progression enregistrée."),
+        Err(erreur) => println!("{}", erreur),
+    }
+}
+
+/// Demande au joueur avec quel héros il veut jouer (`None` si l'entrée est fermée).
+fn choisir_personnage() -> Option<Personnage> {
+    loop {
+        println!("Choisis ton héros :");
+        for (numero, personnage) in PERSONNAGES.iter().enumerate() {
+            let progression = match sauvegarde::niveau_enregistre(*personnage) {
+                Some(niveau) => format!("niveau {}", niveau),
+                None => String::from("nouvelle partie"),
+            };
+            println!("  {} : {}, {} ({})", numero + 1, personnage.nom(), personnage.titre(), progression);
+        }
+        let mut saisie = String::new();
+        match io::stdin().read_line(&mut saisie) {
+            Ok(0) | Err(_) => return None, // fin de l'entrée (Ctrl+D) ou erreur
+            Ok(_) => {}
+        }
+        match saisie.trim() {
+            "1" => return Some(PERSONNAGES[0]),
+            "2" => return Some(PERSONNAGES[1]),
+            "3" => return Some(PERSONNAGES[2]),
+            _ => println!("Tape 1, 2 ou 3."),
+        }
+    }
+}
+
+/// Affiche la partie de la carte autour du héros (`@`), avec les PNJ (`M`),
+/// le repaire du dragon (`D`), les monstres (`&`) et les animaux (`a`) visibles.
+fn afficher_carte(partie: &Partie) {
+    let carte = partie.carte_actuelle();
+    let heros = partie.heros.position;
+    let coin = coin_vue(carte, heros, VUE_LARGEUR, VUE_HAUTEUR);
+
+    for y in coin.y..coin.y + VUE_HAUTEUR {
+        let mut ligne = String::new();
+        for x in coin.x..coin.x + VUE_LARGEUR {
+            let position = Position { x, y };
+            let caractere = if position == heros {
+                '@'
+            } else if partie.pnj_en(position).is_some() {
+                'M'
+            } else if partie.boss_en(position).is_some() {
+                'D'
+            } else if partie.monstre_en(position).is_some() {
+                '&'
+            } else if partie.animal_en(position).is_some() {
+                'a'
+            } else {
+                match carte.case(position) {
+                    Some(case) => case.symbole(),
+                    None => ' ',
+                }
+            };
+            ligne.push(caractere);
+        }
+        println!("{}", ligne);
+    }
+    println!("{}", texte_position(partie));
+}
+
+/// Lit une touche au clavier et la traduit en action.
+///
+/// z / q / s / d : se déplacer, m : monter, n : descendre, x : quitter.
+fn lire_action() -> Action {
+    loop {
+        println!("Action (z q s d : bouger, m : monter, n : descendre, x : quitter) :");
+        let mut saisie = String::new();
+        match io::stdin().read_line(&mut saisie) {
+            Ok(0) | Err(_) => return Action::Quitter, // fin de l'entrée (Ctrl+D) ou erreur
+            Ok(_) => {}
+        }
+        match saisie.trim() {
+            "z" => return Action::Bouger(Direction::Haut),
+            "s" => return Action::Bouger(Direction::Bas),
+            "q" => return Action::Bouger(Direction::Gauche),
+            "d" => return Action::Bouger(Direction::Droite),
+            "m" => return Action::Monter,
+            "n" => return Action::Descendre,
+            "x" => return Action::Quitter,
+            _ => println!("Touche inconnue."),
+        }
+    }
+}
