@@ -11,8 +11,12 @@ pub enum TypeMonstre {
     Sorciere,
     Squelette,
     Dragon,
-    /// Le boss de la tour de Soulaire-et-Bourg : très grand, mais presque inoffensif.
+    /// Le boss de la tour de la mer : très grand, mais presque inoffensif.
     Mathis,
+    /// La sorcière des ronces, boss de la tour de la forêt.
+    Maelys,
+    /// La reine du givre, boss de la tour de la montagne.
+    Pimprenelle,
 }
 
 impl TypeMonstre {
@@ -24,6 +28,8 @@ impl TypeMonstre {
             TypeMonstre::Squelette => "Squelette",
             TypeMonstre::Dragon => "Dragon",
             TypeMonstre::Mathis => "Mathis",
+            TypeMonstre::Maelys => "Maëlys",
+            TypeMonstre::Pimprenelle => "Pimprenelle",
         }
     }
 
@@ -36,6 +42,8 @@ impl TypeMonstre {
             TypeMonstre::Geant => 50,
             TypeMonstre::Dragon => 100,
             TypeMonstre::Mathis => 10,
+            TypeMonstre::Maelys => 150,
+            TypeMonstre::Pimprenelle => 200,
         }
     }
 }
@@ -63,6 +71,10 @@ impl Monstre {
             TypeMonstre::Geant => (200.0, 95, 2, 2, 20, 50),
             TypeMonstre::Dragon => (300.0, 110, 3, 5, 28, 70),
             TypeMonstre::Mathis => (150.0, 5, 2, 0, 10, 60),
+            // elle frappe de loin avec son orbe de ronces
+            TypeMonstre::Maelys => (260.0, 80, 4, 3, 15, 85),
+            // plus résistante, et la montagne la rend encore plus forte
+            TypeMonstre::Pimprenelle => (320.0, 100, 3, 4, 22, 75),
         };
 
         let m = biome.multiplicateur();

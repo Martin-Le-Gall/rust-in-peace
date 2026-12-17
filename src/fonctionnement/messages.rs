@@ -3,11 +3,22 @@
 use crate::mode_de_jeu::deplacement::Evenement;
 use crate::mode_de_jeu::parties::{Lieu, Partie};
 use crate::monde::carte::biome_en;
+use crate::monde::interieurs::NOMS_DES_TOURS;
 use crate::personnages::heros::Monture;
 use crate::personnages::monstre::TypeMonstre;
 
 /// Ce que Mathis répète en permanence.
 const CRI_DE_MATHIS: &str = "Mathis : Je suis grand !";
+
+/// Ce que dit un boss de tour quand on le croise (`None` pour un monstre ordinaire).
+fn replique_de_boss(type_monstre: &TypeMonstre) -> Option<&'static str> {
+    match type_monstre {
+        TypeMonstre::Mathis => Some(CRI_DE_MATHIS),
+        TypeMonstre::Maelys => Some("Maëlys : Les ronces t'ont laissé entrer. Elles ne te laisseront pas repartir."),
+        TypeMonstre::Pimprenelle => Some("Pimprenelle : Ici, même la neige m'obéit. Tu vas geler sur place."),
+        TypeMonstre::Gobelin | TypeMonstre::Geant | TypeMonstre::Sorciere | TypeMonstre::Squelette | TypeMonstre::Dragon => None,
+    }
+}
 
 /// Phrase qui décrit un événement (vide quand il n'y a rien à dire).
 pub fn texte_evenement(evenement: &Evenement, partie: &Partie) -> String {
@@ -21,11 +32,9 @@ pub fn texte_evenement(evenement: &Evenement, partie: &Partie) -> String {
         Evenement::MatteoApparait => String::from("Tiens ? Matteo vient d'apparaître pas loin d'ici... Va voir ce qu'il fabrique !"),
         Evenement::Combat(index) => {
             let monstre = &partie.monstres[*index];
-            match monstre.type_monstre {
-                TypeMonstre::Mathis => String::from(CRI_DE_MATHIS),
-                TypeMonstre::Gobelin | TypeMonstre::Geant | TypeMonstre::Sorciere | TypeMonstre::Squelette | TypeMonstre::Dragon => {
-                    format!("Un {} te barre la route !", monstre.type_monstre.nom())
-                }
+            match replique_de_boss(&monstre.type_monstre) {
+                Some(replique) => String::from(replique),
+                None => format!("Un {} te barre la route !", monstre.type_monstre.nom()),
             }
         }
         Evenement::CombatBoss(replique) => {
@@ -35,8 +44,11 @@ pub fn texte_evenement(evenement: &Evenement, partie: &Partie) -> String {
                 None => replique.clone(),
             }
         }
-        Evenement::EntreeTour(0) => String::from("La salle est vide… pour l'instant."),
-        Evenement::EntreeTour(_) => String::from(CRI_DE_MATHIS),
+        // le boss de la tour accueille le héros
+        Evenement::EntreeTour => match partie.monstres.first().and_then(|boss| replique_de_boss(&boss.type_monstre)) {
+            Some(replique) => String::from(replique),
+            None => String::from("La salle est vide… pour l'instant."),
+        },
         Evenement::SortieTour => String::from("Tu ressors de la tour."),
         Evenement::MonteeMathis => format!("??? Tu es monté sur Mathis. Ce n'est sûrement pas prévu. {}", CRI_DE_MATHIS),
         Evenement::MathisCrie => String::from(CRI_DE_MATHIS),
@@ -65,10 +77,8 @@ pub fn texte_evenement(evenement: &Evenement, partie: &Partie) -> String {
 /// Position du héros et biome où il se trouve.
 pub fn texte_position(partie: &Partie) -> String {
     let position = partie.heros.position;
-    match partie.lieu() {
-        Lieu::Tour(0) => return String::from("Lieu : la tour de Corné"),
-        Lieu::Tour(_) => return String::from("Lieu : la tour de Soulaire-et-Bourg"),
-        Lieu::Monde => {}
+    if let Lieu::Tour(numero) = partie.lieu() {
+        return format!("Lieu : {}", NOMS_DES_TOURS[numero]);
     }
     if partie.carte.est_interieur(position) {
         return String::from("Lieu : chez Dimitri, dans la tour");

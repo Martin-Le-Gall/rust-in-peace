@@ -119,7 +119,7 @@ impl Poursuite {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Lieu {
     Monde,
-    /// 0 : la tour de Corné, 1 : celle de Soulaire-et-Bourg.
+    /// Une tour de boss : 0 forêt, 1 montagne, 2 mer (voir `Carte::tours`).
     Tour(usize),
 }
 
@@ -199,9 +199,17 @@ impl Partie {
             Pnj::matteo(SituationMatteo::SurUneBaleine, Position { x: 150, y: 240 }),
         ];
 
-        // la tour de Corné est vide pour l'instant ; Mathis garde celle de Soulaire-et-Bourg
-        let mut tour_soulaire = Habitants::personne();
-        tour_soulaire.monstres.push(Monstre::new(TypeMonstre::Mathis, Biome::Foret, PLACE_DU_BOSS));
+        // un boss par tour : Maëlys dans la forêt, Pimprenelle dans la montagne, Mathis dans la mer
+        let mut tours = Vec::new();
+        for (type_boss, biome) in [
+            (TypeMonstre::Maelys, Biome::Foret),
+            (TypeMonstre::Pimprenelle, Biome::Montagne),
+            (TypeMonstre::Mathis, Biome::Mer),
+        ] {
+            let mut habitants = Habitants::personne();
+            habitants.monstres.push(Monstre::new(type_boss, biome, PLACE_DU_BOSS));
+            tours.push(habitants);
+        }
         let boss = Boss::brieuc(carte.repaire_dragon);
 
         let mut partie = Partie {
@@ -214,13 +222,16 @@ impl Partie {
             boss,
             lieu: Lieu::Monde,
             salle: Carte::depuis_plan(SALLE_DU_BOSS),
-            ailleurs: vec![Habitants::personne(), Habitants::personne(), tour_soulaire],
+            ailleurs: Vec::new(),
             pas_sur_mathis: 0,
             matteo_surprise: None,
             derniere_situation: None,
             poursuite: None,
             hasard: Hasard::new(graine_du_moment()),
         };
+        // le monde (son numéro est 0 : ses habitants sont sortis), puis les tours
+        partie.ailleurs.push(Habitants::personne());
+        partie.ailleurs.append(&mut tours);
         partie.peupler();
         partie
     }
@@ -333,11 +344,7 @@ impl Partie {
 
     /// La case devant la porte d'une tour de boss.
     fn devant_la_tour(&self, numero: usize) -> Position {
-        if numero == 0 {
-            self.carte.tour_corne
-        } else {
-            self.carte.tour_soulaire
-        }
+        self.carte.tours[numero]
     }
 
     /// Le héros entre dans une tour de boss et arrive au bas de la salle.

@@ -1,0 +1,12 @@
+x=169
+y=153
+niveau=1
+xp=0
+xp_max=100
+pv=100
+pv_max=100
+force=50
+portee=1
+regeneration=1
+defense=5
+vitesse_attaque=50

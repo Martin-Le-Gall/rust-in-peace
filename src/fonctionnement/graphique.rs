@@ -21,7 +21,7 @@ use crate::mode_de_jeu::deplacement::{deplacer_mobs, Action, Direction, Position
 use crate::mode_de_jeu::parties::{Lieu, Partie, Personnage, Poursuite, AVANCE_MATTEO, ATTENTE_MIN_MATTEO, PERIODE_MATTEO};
 use crate::monde::biomes::Biome;
 use crate::monde::carte::{Carte, Case, Maison, Meuble, MODELES};
-use crate::monde::interieurs::SALLE_DU_BOSS;
+use crate::monde::interieurs::{NOMS_DES_TOURS, SALLE_DU_BOSS};
 use crate::personnages::animaux::Espece;
 use crate::personnages::heros::Monture;
 use crate::personnages::monstre::{Monstre, TypeMonstre};
@@ -67,7 +67,7 @@ enum Ambiance {
     Nature(Biome),
     Citadelle,
     ChezDimitri,
-    /// Dans une tour de boss (0 Corné, 1 Soulaire-et-Bourg).
+    /// Dans une tour de boss (0 forêt, 1 montagne, 2 mer).
     Tour(usize),
 }
 
@@ -77,8 +77,7 @@ impl Ambiance {
             Ambiance::Nature(biome) => biome.nom(),
             Ambiance::Citadelle => "Citadelle de l'ESEO",
             Ambiance::ChezDimitri => "Chez Dimitri",
-            Ambiance::Tour(0) => "Tour de Corné",
-            Ambiance::Tour(_) => "Tour de Soulaire-et-Bourg",
+            Ambiance::Tour(numero) => NOMS_DES_TOURS[*numero],
         }
     }
 }
@@ -872,6 +871,8 @@ fn sol_en(carte: &Carte, plan: &Plan, x: i32, y: i32) -> Sol {
         Sol::Plage
     } else if case == Case::Rempart {
         Sol::Dalle // au milieu des remparts (ou dans le coin de la salle d'une tour)
+    } else if matches!(case, Case::Rocher | Case::Sapin) {
+        Sol::Neige // au milieu d'un massif de rochers ou de sapins : on est en montagne
     } else {
         Sol::Herbe
     }
@@ -1253,12 +1254,33 @@ fn dessiner_monstre(tuiles: &Tuiles, monstre: &Monstre, px: f32, py: f32, pas: u
             dessiner_mathis(tuiles, px, py, 0, false, pas, temps);
             44.0
         }
+        TypeMonstre::Maelys => {
+            let image = &tuiles.maelys[((temps * 2.0) as usize) % 2];
+            dessiner_boss_de_tour(image, "Maëlys", Color::new(0.08, 0.2, 0.1, 0.85), px, py);
+            36.0
+        }
+        TypeMonstre::Pimprenelle => {
+            let image = &tuiles.pimprenelle[((temps * 2.0) as usize) % 2];
+            dessiner_boss_de_tour(image, "Pimprenelle", Color::new(0.08, 0.12, 0.3, 0.85), px, py);
+            36.0
+        }
     };
     let flotte = ((temps * 3.0).sin() * 1.5).round() * ECHELLE;
     let icone = &tuiles.elements[biome];
     draw_texture_ex(icone, px + 16.0 * ECHELLE / 2.0 - 4.5 * ECHELLE + 9.0, py + TAILLE_CASE - hauteur * ECHELLE - 12.0 * ECHELLE / 2.0 + flotte, WHITE, taille(9.0 * 2.0, 9.0 * 2.0));
 }
 
+
+/// Un boss de tour (Maëlys, Pimprenelle) : son image, et son nom au-dessus de l'icône de son élément.
+fn dessiner_boss_de_tour(image: &Texture2D, nom: &str, fond: Color, px: f32, py: f32) {
+    ombre(px, py, 16.0);
+    poser(image, px, py, -2.0, false);
+    let haut = py + TAILLE_CASE - image.height() * ECHELLE;
+    let l = measure_text(nom, None, 20, 1.0).width;
+    let x = px + TAILLE_CASE / 2.0 - l / 2.0;
+    rectangle_arrondi(x - 8.0, haut - 52.0, l + 16.0, 24.0, 8.0, fond);
+    draw_text(nom, x, haut - 34.0, 20.0, rgb(240, 236, 220));
+}
 
 /// Deuxième passage, rangée par rangée du haut vers le bas : ce qui est plus bas
 /// à l'écran passe devant (un arbre cache le personnage qui marche derrière).
@@ -1664,7 +1686,7 @@ fn dessiner_decor(carte: &Carte, plan: &Plan, tuiles: &Tuiles, case: Case, x: i3
             if a_gauche == Some(Case::Donjon) || matches!(dessous, Some(Case::Donjon) | Some(Case::EntreeDonjon)) {
                 return;
             }
-            let numero = if x < 160 { 0 } else { 1 };
+            let numero = carte.numero_tour(Position { x, y }).unwrap_or(0);
             dessiner_donjon(tuiles, numero, px, py);
         }
         Case::Trone => dessiner_trone(px, py),
@@ -2450,6 +2472,9 @@ fn dessiner_minicarte(minicarte: &Texture2D, partie: &Partie, tuiles: &Tuiles, a
         (carte.soulaire, "Soulaire"),
         (carte.tour_dimitri, "Tour de Dimitri"),
         (carte.repaire_dragon, "Citadelle de l'ESEO"),
+        (carte.tours[0], NOMS_DES_TOURS[0]),
+        (carte.tours[1], NOMS_DES_TOURS[1]),
+        (carte.tours[2], NOMS_DES_TOURS[2]),
     ];
     for (position, nom) in lieux {
         let (px, py) = point(position);

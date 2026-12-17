@@ -82,8 +82,8 @@ pub enum Evenement {
     MontureALaPorte,
     /// Le héros est au contact du boss : sa réplique.
     CombatBoss(String),
-    /// Le héros est entré dans une tour de boss (0 Corné, 1 Soulaire-et-Bourg).
-    EntreeTour(usize),
+    /// Le héros est entré dans une tour de boss (laquelle : `partie.lieu()`).
+    EntreeTour,
     /// Le héros est ressorti d'une tour de boss.
     SortieTour,
     /// Le bug : le héros est monté sur Mathis.
@@ -147,9 +147,10 @@ pub fn deplacer(partie: &mut Partie, direction: Direction) -> Evenement {
             if a_une_monture && !sur_mathis {
                 return Evenement::MontureALaPorte;
             }
-            let numero = if cible.x < 160 { 0 } else { 1 };
-            partie.entrer_dans_la_tour(numero);
-            return Evenement::EntreeTour(numero);
+            if let Some(numero) = partie.carte.numero_tour(cible) {
+                partie.entrer_dans_la_tour(numero);
+                return Evenement::EntreeTour;
+            }
         }
         if case == Some(Case::Sortie) {
             partie.sortir_de_la_tour();
@@ -430,28 +431,71 @@ mod tests {
     }
 
     #[test]
-    fn les_tours_sont_en_place_et_accessibles_a_pied() {
+    fn chaque_tour_est_dans_son_biome() {
         let partie = partie_vide();
         let carte = &partie.carte;
-        for (devant, depart) in [(carte.tour_corne, carte.corne), (carte.tour_soulaire, carte.soulaire)] {
+        for (numero, biome) in [(0, Biome::Foret), (1, Biome::Montagne), (2, Biome::Mer)] {
+            let devant = carte.tours[numero];
             let porte = devant.voisine(Direction::Haut);
             assert!(carte.case(porte) == Some(Case::EntreeDonjon));
-            assert!(carte.case(devant).is_some_and(|case| case.est_praticable()));
-            assert!(atteignable_a_pied(&partie, depart, devant), "tour injoignable depuis {:?}", depart);
+            assert_eq!(carte.numero_tour(porte), Some(numero));
+            assert!(carte.case(devant).is_some_and(|case| case.est_praticable() && case.biome() == Some(biome)));
+        }
+        // plus aucune tour dans les villages
+        assert!(carte.numero_tour(Position { x: 93, y: 141 }).is_none());
+        assert!(carte.case(Position { x: 93, y: 141 }) != Some(Case::EntreeDonjon));
+    }
+
+    #[test]
+    fn les_tours_de_la_foret_et_de_la_montagne_sont_accessibles_a_pied() {
+        let partie = partie_vide();
+        for numero in [0, 1] {
+            assert!(atteignable_a_pied(&partie, partie.carte.corne, partie.carte.tours[numero]));
         }
     }
 
     #[test]
-    fn on_entre_et_on_sort_des_deux_tours() {
+    fn le_dauphin_du_port_atteint_la_tour_de_la_mer() {
+        let partie = partie_vide();
+        let carte = &partie.carte;
+        let dauphin = partie.animaux.iter().find(|a| matches!(a.espece, Espece::Dauphin)).map(|a| a.position);
+        let depart = dauphin.unwrap_or(Position { x: 358, y: 149 });
+        // parcours à la nage (eau, plage et ponton) depuis le dauphin
+        let nage = |p: Position| carte.case(p).is_some_and(|case| case_franchissable(case, Some(&Espece::Dauphin)));
+        let mut vue = vec![false; carte.largeur() * carte.hauteur()];
+        let mut file = vec![depart];
+        let mut atteinte = false;
+        while let Some(ici) = file.pop() {
+            if ici == carte.tours[2] {
+                atteinte = true;
+                break;
+            }
+            for direction in DIRECTIONS {
+                let voisine = ici.voisine(direction);
+                if nage(voisine) {
+                    let i = voisine.y as usize * carte.largeur() + voisine.x as usize;
+                    if !vue[i] {
+                        vue[i] = true;
+                        file.push(voisine);
+                    }
+                }
+            }
+        }
+        assert!(atteinte);
+    }
+
+    #[test]
+    fn on_entre_et_on_sort_des_trois_tours_et_chacune_a_son_boss() {
         let mut partie = partie_vide();
-        for numero in [0, 1] {
-            let devant = if numero == 0 { partie.carte.tour_corne } else { partie.carte.tour_soulaire };
+        for numero in [0, 1, 2] {
+            let devant = partie.carte.tours[numero];
             partie.heros.position = devant;
-            assert!(matches!(deplacer(&mut partie, Direction::Haut), Evenement::EntreeTour(n) if n == numero));
+            assert!(matches!(deplacer(&mut partie, Direction::Haut), Evenement::EntreeTour));
             assert_eq!(partie.lieu(), Lieu::Tour(numero));
             assert_eq!(partie.heros.position, ARRIVEE);
-            // Mathis n'est que dans la tour de Soulaire-et-Bourg
-            assert_eq!(partie.monstres.len(), numero);
+            assert_eq!(partie.monstres.len(), 1);
+            let attendu = ["Maëlys", "Pimprenelle", "Mathis"][numero];
+            assert_eq!(partie.monstres[0].type_monstre.nom(), attendu);
             assert!(matches!(deplacer(&mut partie, Direction::Bas), Evenement::SortieTour));
             assert_eq!(partie.lieu(), Lieu::Monde);
             assert_eq!(partie.heros.position, devant);
@@ -461,7 +505,7 @@ mod tests {
     #[test]
     fn le_bug_ne_se_declenche_que_pres_de_mathis() {
         let mut partie = partie_vide();
-        partie.entrer_dans_la_tour(1);
+        partie.entrer_dans_la_tour(2); // Mathis garde la tour de la mer
         // loin de Mathis : rien
         assert!(matches!(monter(&mut partie), Evenement::MonteeImpossible));
         assert!(partie.heros.monture.is_none());
@@ -520,7 +564,7 @@ mod tests {
     #[test]
     fn sur_mathis_un_pas_fait_deux_cases() {
         let mut partie = partie_vide();
-        partie.entrer_dans_la_tour(1);
+        partie.entrer_dans_la_tour(2); // Mathis garde la tour de la mer
         partie.heros.position = Position { x: PLACE_DU_BOSS.x, y: PLACE_DU_BOSS.y + 1 };
         assert!(matches!(monter(&mut partie), Evenement::MonteeMathis));
         let avant = partie.heros.position;

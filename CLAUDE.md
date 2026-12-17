@@ -36,8 +36,9 @@ Ce qui est fait :
   (`Modele`). Les mobs se déplacent au hasard sans quitter leur biome.
 - **Chez Dimitri :** l'intérieur de sa tour (une vapoteuse géante) est une pièce posée dans la mer,
   en (5, 258). On y est téléporté par la porte de la tour.
-- **Tours de boss :** une à Corné, une à Soulaire-et-Bourg. Leur salle est une carte à part,
-  `Lieu::Tour(n)`. Chaque lieu a ses propres monstres, animaux et PNJ : on les échange avec
+- **Tours de boss :** une par biome. `Lieu::Tour(0)` est la Tour des Ronces (forêt),
+  `Tour(1)` la Tour du Givre (montagne), `Tour(2)` la Tour des Marées (dans la mer, avec un ponton :
+  on y va à dos de dauphin). Leur salle est une carte à part, `monde/interieurs.rs`. Chaque lieu a ses propres monstres, animaux et PNJ : on les échange avec
   `std::mem::swap` en changeant de lieu.
 - **Montures :** animaux chevauchables. Il y a aussi le bug volontaire qui permet de monter sur Mathis.
 - **Sauvegarde :** un fichier texte par héros dans `sauvegardes/`. Elle garde la position, le niveau,
@@ -56,7 +57,9 @@ Ce qui reste à faire :
 | Dimitri, Hugo, Martin | départs : tour de Dimitri, Soulaire, Corné | les trois héros jouables |
 | Matteo | un peu partout | PNJ loufoque qui surgit près du héros à chaque changement de biome et toutes les minutes ; parfois poursuivi par un animal |
 | Brieuc Plantadinho | `carte.repaire_dragon` (437, 77), au sommet de l'arène de la citadelle de l'ESEO | boss final (`personnages/boss.rs`) : PV 600, Force 160, Portée 3, Régén 5, Défense 35, Vitesse 70, XP 500, élément Feu ; « Souffle de feu » (portée 3) et « Poing de fer » (portée 1, plus fort) ; il vole et crache du feu |
-| Mathis | `Lieu::Tour(1)`, en (7, 3) | `TypeMonstre::Mathis` : PV 150, Force 5 ; il répète « Je suis grand ! ». Avec M à côté de lui, on monte sur ses épaules (bug volontaire) : pas de 2 cases, il enjambe clôtures et rivières, et crie tous les 10 pas |
+| Maëlys | `Lieu::Tour(0)` (forêt), en (7, 3) | `TypeMonstre::Maelys`, sorcière des ronces : PV 260, Force 80, Portée 4, Régén 3, Défense 15, Vitesse 85, XP 150 ; cape noire et bordeaux bordée d'épines, orbe noire à lueur verte |
+| Pimprenelle | `Lieu::Tour(1)` (montagne), en (7, 3) | `TypeMonstre::Pimprenelle`, reine du givre : PV 320, Force 100, Portée 3, Régén 4, Défense 22, Vitesse 75, XP 200 (et ×1,75 en montagne) ; chignon blond, couronne de glace, robe bleu nuit, orbe de glace |
+| Mathis | `Lieu::Tour(2)` (mer), en (7, 3) | `TypeMonstre::Mathis` : PV 150, Force 5 ; il répète « Je suis grand ! ». Avec M à côté de lui, on monte sur ses épaules (bug volontaire) : pas de 2 cases, il enjambe clôtures et rivières, et crie tous les 10 pas |
 
 ## Cases et symboles
 
@@ -64,8 +67,8 @@ Le tableau complet des cases du monde est en tête de `src/monde/carte.rs`. Voic
 
 | Symbole | Case | Praticable | Où |
 |---------|------|------------|----|
-| `K` | `Donjon` (tour de boss, 3 × 2 cases) | non | monde : Corné x 92–94, y 140–141 ; Soulaire x 222–224, y 92–93 |
-| `k` | `EntreeDonjon` (porte : on entre) | oui | (93, 141) et (223, 93) ; on ressort devant, en `tour_corne` (93, 142) ou `tour_soulaire` (223, 94) |
+| `K` | `Donjon` (tour de boss, 3 × 2 cases) | non | forêt x 168–170, y 151–152 ; montagne x 318–320, y 100–101 ; mer x 344–346, y 76–77 |
+| `k` | `EntreeDonjon` (porte : on entre) | oui | au milieu du bas de chaque tour ; on ressort devant, en `carte.tours[n]` : (169, 153), (319, 102), (345, 78) |
 | `t` | `Tapis` | oui | salle des tours (`monde/interieurs.rs`, 15 × 11) |
 | `Q` | `Trone` | non | salle des tours |
 | `i` | `Torche` | non | salle des tours |

@@ -18,6 +18,9 @@ X+++++ttt+++++X
 Xi++++ttt++++iX
 XXXXXXXEXXXXXXX";
 
+/// Le nom de chaque tour de boss, dans l'ordre de `Carte::tours` (forêt, montagne, mer).
+pub const NOMS_DES_TOURS: [&str; 3] = ["Tour des Ronces", "Tour du Givre", "Tour des Marées"];
+
 /// Où arrive le héros en entrant : juste au-dessus de la porte.
 pub const ARRIVEE: Position = Position { x: 7, y: 9 };
 /// Où attend le boss, devant son trône.
