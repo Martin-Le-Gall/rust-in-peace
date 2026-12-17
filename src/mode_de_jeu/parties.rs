@@ -2,12 +2,12 @@
 
 use crate::arsenal::elements::Element;
 use crate::arsenal::objets::{Arme, Armure, Emplacement, Objet, Potion, TypeArmure};
-use crate::mode_de_jeu::combat::{changer_element, frapper, lancer_sort, Sort};
+use crate::mode_de_jeu::combat::{changer_element, frapper, lancer_sort, CoupArme, Projectile, Sort, Souffle};
 use crate::mode_de_jeu::equipement::{retirer_equipement, utiliser_objet};
-use crate::mode_de_jeu::deplacement::{descendre, deplacer, monter, Action, Evenement, Position};
+use crate::mode_de_jeu::deplacement::{descendre, deplacer, monter, remettre_sur_la_carte, Action, Evenement, Position, DIRECTIONS};
 use crate::monde::biomes::Biome;
 use crate::monde::carte::{Carte, Case, HAUTEUR, LARGEUR};
-use crate::monde::interieurs::{ARRIVEE, PLACE_DU_BOSS, SALLE_DU_BOSS};
+use crate::monde::interieurs::{ARENE_FINALE, ARRIVEE, ARRIVEE_ARENE, PLACE_DE_BRIEUC, PLACE_DU_BOSS, PLACE_DU_COCHON_MOUTON, SALLE_DU_BOSS};
 use crate::personnages::animaux::{Animal, Espece};
 use crate::personnages::boss::Boss;
 use crate::personnages::heros::Heros;
@@ -18,6 +18,8 @@ use crate::personnages::pnj::{Pnj, SituationMatteo, SITUATIONS_MATTEO};
 const MONSTRES_PAR_BIOME: usize = 35;
 /// Nombre d'animaux ajoutés dans chaque biome.
 const ANIMAUX_PAR_BIOME: usize = 45;
+/// Le long des côtes, une case d'eau sur `CHANCE_ANIMAL_COTIER` reçoit un dauphin ou une baleine.
+const CHANCE_ANIMAL_COTIER: u32 = 15;
 /// Aucun monstre à moins de cette distance (en cases) d'un départ de héros.
 const ECART_DEPARTS: i32 = 12;
 /// Aucun monstre à moins de cette distance d'une construction (villages, citadelle).
@@ -137,20 +139,23 @@ fn sac_de_depart() -> Vec<Objet> {
     ]
 }
 
-/// Où se trouve le héros : dans le monde, ou dans une tour de boss.
+/// Où se trouve le héros : dans le monde, dans une tour de boss ou dans l'arène finale.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Lieu {
     Monde,
     /// Une tour de boss : 0 forêt, 1 montagne, 2 mer (voir `Carte::tours`).
     Tour(usize),
+    /// L'arène de l'ESEO, où attend Brieuc (voir `Carte::arene`).
+    Arene,
 }
 
 impl Lieu {
-    /// Numéro du lieu dans `Partie::ailleurs` : 0 le monde, puis les tours.
+    /// Numéro du lieu dans `Partie::ailleurs` : 0 le monde, puis les trois tours, puis l'arène.
     fn numero(&self) -> usize {
         match self {
             Lieu::Monde => 0,
             Lieu::Tour(n) => n + 1,
+            Lieu::Arene => 4,
         }
     }
 }
@@ -179,18 +184,29 @@ pub struct Partie {
     pub animaux: Vec<Animal>,
     /// Personnages non joueurs : pour l'instant, Matteo dans ses différentes situations.
     pub pnjs: Vec<Pnj>,
-    /// Brieuc Plantadinho, le boss final, dans la citadelle de l'ESEO.
+    /// Brieuc Plantadinho, le boss final, dans l'arène de l'ESEO (sa position est dans l'arène).
     pub boss: Boss,
     /// Les sortilèges du héros en train de voler.
     pub sorts: Vec<Sort>,
+    /// Les projectiles des ennemis en train de voler.
+    pub projectiles: Vec<Projectile>,
+    /// Les coups au corps à corps que les ennemis sont en train d'armer.
+    pub coups_armes: Vec<CoupArme>,
+    /// Le jet de flammes de Brieuc, s'il en crache un.
+    pub souffle: Option<Souffle>,
     /// Secondes avant que le héros puisse attaquer de nouveau.
     pub recharge_heros: f32,
     /// L'élément de ses sortilèges, choisi à la molette.
     pub element_sort: Element,
+    /// Où le héros revient après sa mort : la position de la dernière sauvegarde,
+    /// sur la carte du monde (son départ s'il n'a jamais sauvegardé).
+    pub point_de_reapparition: Position,
     /// Le lieu où est le héros.
     lieu: Lieu,
-    /// La salle des tours de boss (la même pour les deux tours).
+    /// La salle des tours de boss (la même pour les trois tours).
     salle: Carte,
+    /// L'arène finale, à l'intérieur du bâtiment rond de l'ESEO.
+    arene: Carte,
     /// Les habitants des autres lieux, rangés par `Lieu::numero`.
     /// La case du lieu actuel est vide : ses habitants sont dans `monstres`, `animaux`, `pnjs`.
     ailleurs: Vec<Habitants>,
@@ -214,11 +230,12 @@ impl Partie {
         let carte = Carte::new();
         let mut heros = Heros::new(personnage.nom(), Element::Feu, personnage.depart(&carte));
         let element_sort = heros.competences.element;
+        let point_de_reapparition = heros.position;
         // l'équipement de départ, à choisir dans l'inventaire (touche E)
         heros.inventaire.sac = sac_de_depart();
 
         let animaux = vec![
-            Animal::new(Espece::Cheval, Position { x: 68, y: 111 }),
+            Animal::new(Espece::Cheval, Position { x: 69, y: 111 }), // à côté du lampadaire
             // dans l'eau, contre le ponton du port : c'est lui qui emmène sur l'île de sable
             Animal::new(Espece::Dauphin, Position { x: 358, y: 149 }),
         ];
@@ -230,7 +247,8 @@ impl Partie {
             Pnj::matteo(SituationMatteo::SurUneBaleine, Position { x: 150, y: 240 }),
         ];
 
-        // un boss par tour : Maëlys dans la forêt, Pimprenelle dans la montagne, Mathis dans la mer
+        // un boss par tour : Maëlys dans la forêt, Pimprenelle (et son cochon-mouton) dans la montagne,
+        // Mathis dans la mer
         let mut tours = Vec::new();
         for (type_boss, biome) in [
             (TypeMonstre::Maelys, Biome::Foret),
@@ -238,10 +256,14 @@ impl Partie {
             (TypeMonstre::Mathis, Biome::Mer),
         ] {
             let mut habitants = Habitants::personne();
+            let avec_cochon_mouton = matches!(type_boss, TypeMonstre::Pimprenelle);
             habitants.monstres.push(Monstre::new(type_boss, biome, PLACE_DU_BOSS));
+            if avec_cochon_mouton {
+                habitants.monstres.push(Monstre::new(TypeMonstre::CochonMouton, biome, PLACE_DU_COCHON_MOUTON));
+            }
             tours.push(habitants);
         }
-        let boss = Boss::brieuc(carte.repaire_dragon);
+        let boss = Boss::brieuc(PLACE_DE_BRIEUC);
 
         let mut partie = Partie {
             carte,
@@ -252,10 +274,15 @@ impl Partie {
             pnjs,
             boss,
             sorts: Vec::new(),
+            projectiles: Vec::new(),
+            coups_armes: Vec::new(),
+            souffle: None,
             recharge_heros: 0.0,
             element_sort,
+            point_de_reapparition,
             lieu: Lieu::Monde,
             salle: Carte::depuis_plan(SALLE_DU_BOSS),
+            arene: Carte::depuis_plan(ARENE_FINALE),
             ailleurs: Vec::new(),
             pas_sur_mathis: 0,
             matteo_surprise: None,
@@ -263,9 +290,11 @@ impl Partie {
             poursuite: None,
             hasard: Hasard::new(graine_du_moment()),
         };
-        // le monde (son numéro est 0 : ses habitants sont sortis), puis les tours
+        // le monde (son numéro est 0 : ses habitants sont sortis), puis les tours, puis l'arène
+        // (Brieuc n'est pas un monstre : il est à part, dans `boss`)
         partie.ailleurs.push(Habitants::personne());
         partie.ailleurs.append(&mut tours);
+        partie.ailleurs.push(Habitants::personne());
         partie.peupler();
         partie
     }
@@ -274,17 +303,49 @@ impl Partie {
     ///
     /// Renvoie `None` quand le joueur quitte la partie.
     pub fn executer(&mut self, action: Action) -> Option<Evenement> {
+        // mort, le héros ne peut que réapparaître (ou quitter)
+        if self.heros_est_mort() && !matches!(action, Action::Reapparaitre | Action::Quitter) {
+            return Some(Evenement::PasPret);
+        }
         match action {
             Action::Bouger(direction) => Some(deplacer(self, direction)),
-            Action::Monter => Some(monter(self)),
-            Action::Descendre => Some(descendre(self)),
+            Action::Interagir => match self.heros.monture {
+                Some(_) => Some(descendre(self)),
+                None => Some(monter(self)),
+            },
             Action::Frapper(visee) => Some(frapper(self, visee)),
             Action::LancerSort(visee) => Some(lancer_sort(self, visee)),
             Action::ChangerElement(sens) => Some(changer_element(self, sens)),
             Action::UtiliserObjet(index) => Some(utiliser_objet(self, index)),
             Action::Retirer(equipement) => Some(retirer_equipement(self, &equipement)),
+            Action::Ameliorer(amelioration) => match self.heros.ameliorer(amelioration) {
+                Ok(()) => Some(Evenement::CompetenceAmelioree(amelioration)),
+                Err(raison) => Some(Evenement::AmeliorationImpossible(raison)),
+            },
+            Action::Reapparaitre => Some(self.reapparaitre()),
             Action::Quitter => None,
         }
+    }
+
+    /// Le héros est-il à 0 PV (en attente de réapparition) ?
+    pub fn heros_est_mort(&self) -> bool {
+        self.heros.competences.pv <= 0.0
+    }
+
+    /// Ramène le héros mort à son point de réapparition, avec tous ses PV.
+    /// Sa monture reste où il est tombé ; il garde son inventaire, son niveau et son xp.
+    fn reapparaitre(&mut self) -> Evenement {
+        if !self.heros_est_mort() {
+            return Evenement::PasPret;
+        }
+        if let Some(monture) = self.heros.descendre() {
+            let ici = self.heros.position;
+            remettre_sur_la_carte(self, monture, ici);
+        }
+        self.sortir(); // ne fait rien si on est déjà dans le monde
+        self.heros.position = self.point_de_reapparition;
+        self.heros.competences.pv = self.heros.competences.pv_max;
+        Evenement::Reapparition
     }
 
     /// Fait apparaître Matteo pas loin du héros, dans une situation différente de la précédente.
@@ -360,24 +421,26 @@ impl Partie {
         match self.lieu {
             Lieu::Monde => &self.carte,
             Lieu::Tour(_) => &self.salle,
+            Lieu::Arene => &self.arene,
         }
     }
 
-    /// Le boss qui se trouve à cette position, s'il y en a un (et s'il n'est pas vaincu).
+    /// Le boss qui se trouve à cette position de l'arène, s'il y en a un (et s'il n'est pas vaincu).
     pub fn boss_en(&self, position: Position) -> Option<&Boss> {
-        if self.lieu == Lieu::Monde && self.boss.position == position && self.boss.competences.pv > 0.0 {
+        if self.lieu == Lieu::Arene && self.boss.position == position && self.boss.competences.pv > 0.0 {
             Some(&self.boss)
         } else {
             None
         }
     }
 
-    /// La position du héros sur la carte du monde : devant la tour où il se trouve,
-    /// ou devant celle de Dimitri s'il est chez lui.
+    /// La position du héros sur la carte du monde : devant la tour ou l'arène où il se trouve,
+    /// ou devant la tour de Dimitri s'il est chez lui.
     pub fn position_dans_le_monde(&self) -> Position {
         match self.lieu {
             Lieu::Monde => self.carte.position_exterieure(self.heros.position),
             Lieu::Tour(n) => self.devant_la_tour(n),
+            Lieu::Arene => self.carte.arene,
         }
     }
 
@@ -392,11 +455,19 @@ impl Partie {
         self.heros.position = ARRIVEE;
     }
 
-    /// Le héros sort de la tour et se retrouve devant sa porte.
-    pub fn sortir_de_la_tour(&mut self) {
-        if let Lieu::Tour(numero) = self.lieu {
+    /// Le héros entre dans l'arène finale et arrive au bas du cercle, face à Brieuc.
+    pub fn entrer_dans_l_arene(&mut self) {
+        self.changer_de_lieu(Lieu::Arene);
+        self.heros.position = ARRIVEE_ARENE;
+    }
+
+    /// Le héros sort de la tour ou de l'arène et se retrouve devant sa porte.
+    /// (Dans le monde, rien ne change.)
+    pub fn sortir(&mut self) {
+        let devant = self.position_dans_le_monde();
+        if self.lieu != Lieu::Monde {
             self.changer_de_lieu(Lieu::Monde);
-            self.heros.position = self.devant_la_tour(numero);
+            self.heros.position = devant;
         }
     }
 
@@ -415,7 +486,11 @@ impl Partie {
         std::mem::swap(&mut self.animaux, &mut self.ailleurs[arrivee].animaux);
         std::mem::swap(&mut self.pnjs, &mut self.ailleurs[arrivee].pnjs);
         self.lieu = lieu;
-        self.sorts.clear(); // les sorts en vol restent dans l'ancien lieu
+        // les sorts, les projectiles et les coups en cours restent dans l'ancien lieu
+        self.sorts.clear();
+        self.projectiles.clear();
+        self.coups_armes.clear();
+        self.souffle = None;
     }
 
     /// Enlève le Matteo « surprise » (et sa course), s'il est là.
@@ -487,7 +562,6 @@ impl Partie {
         !pnj_gene
             && self.monstre_en(position).is_none()
             && self.animal_en(position).is_none()
-            && position != self.boss.position
     }
 
     /// Prépare une course de Matteo d'un bord de l'écran à l'autre, en passant près du héros.
@@ -684,6 +758,30 @@ impl Partie {
                 }
             }
         }
+
+        // des dauphins et des baleines le long des côtes, pour partir en mer
+        for y in 0..self.carte.hauteur() as i32 {
+            for x in 0..self.carte.largeur() as i32 {
+                let position = Position { x, y };
+                if !self.est_au_bord_de_l_eau(position) || hasard.entier(CHANCE_ANIMAL_COTIER) != 0 {
+                    continue;
+                }
+                let espece = if hasard.entier(3) == 0 { Espece::Baleine } else { Espece::Dauphin };
+                if self.place_pour_un_animal(position, Biome::Mer, &espece) {
+                    self.animaux.push(Animal::new(espece, position));
+                }
+            }
+        }
+    }
+
+    /// Une case d'eau collée à une plage ou à un ponton : on peut y monter depuis la terre.
+    fn est_au_bord_de_l_eau(&self, position: Position) -> bool {
+        if self.carte.case(position) != Some(Case::Eau) {
+            return false;
+        }
+        DIRECTIONS
+            .iter()
+            .any(|direction| matches!(self.carte.case(position.voisine(*direction)), Some(Case::Plage) | Some(Case::Ponton)))
     }
 
     /// Un monstre va sur une case libre où l'on marche, dans son biome,
@@ -712,13 +810,12 @@ impl Partie {
             && self.loin_des_departs(position, 3)
     }
 
-    /// Personne n'est déjà sur cette case (ni le héros, ni le boss).
+    /// Personne n'est déjà sur cette case du monde (ni le héros).
     fn est_libre(&self, position: Position) -> bool {
         self.monstre_en(position).is_none()
             && self.animal_en(position).is_none()
             && self.pnj_en(position).is_none()
             && position != self.heros.position
-            && position != self.boss.position
     }
 
     /// La case est à plus de `ecart` cases de chaque départ de héros.
@@ -748,12 +845,12 @@ impl Partie {
     }
 }
 
-/// Les poissons et les grands animaux marins restent dans l'eau, le crabe sur la plage ;
-/// les autres marchent.
+/// Les poissons et les grands animaux marins restent dans l'eau, le crabe va dans l'eau
+/// et sur la plage ; les autres marchent.
 pub fn habitat_convient(espece: &Espece, case: Case) -> bool {
     match espece {
         Espece::Dauphin | Espece::Baleine | Espece::Poisson | Espece::Requin => case == Case::Eau,
-        Espece::CrabeGeant => case == Case::Plage,
+        Espece::CrabeGeant => matches!(case, Case::Eau | Case::Plage),
         Espece::Cheval | Espece::Vache | Espece::Cochon | Espece::Loup | Espece::Mouton => case.est_praticable(),
         Espece::Elephant | Espece::Lion | Espece::Girafe | Espece::Zebre => case.est_praticable(),
         Espece::Cerf | Espece::Ours | Espece::Pingouin | Espece::Lynx => case.est_praticable(),

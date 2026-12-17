@@ -350,9 +350,14 @@ pub struct Tuiles {
     pub mathis: [[Texture2D; 2]; 3],
     /// les tours de boss : 0 forêt (Maëlys), 1 montagne (Pimprenelle), 2 mer (Mathis)
     pub donjons: [Texture2D; 3],
-    /// Maëlys et Pimprenelle, deux images chacune (la cape et l'orbe bougent)
+    /// Maëlys et Pimprenelle, deux images chacune : immobile, puis en train d'attaquer
     pub maelys: [Texture2D; 2],
     pub pimprenelle: [Texture2D; 2],
+    /// le cochon-mouton de Pimprenelle : immobile, puis en train de lancer
+    pub cochon_mouton: [Texture2D; 2],
+    /// leurs portraits dans la boîte de dialogue
+    pub portrait_maelys: Texture2D,
+    pub portrait_pimprenelle: Texture2D,
     /// les maisons toutes faites : une image par style (0 tuiles orange, 1 ardoise, 2 chalet)
     /// et par modèle (dans l'ordre de `MODELES`)
     pub maisons: [Vec<Texture2D>; 3],
@@ -473,8 +478,11 @@ pub fn creer() -> Tuiles {
         mathis: [[mathis(0, false), mathis(0, true)], [mathis(1, false), mathis(1, true)], [mathis(2, false), mathis(2, true)]],
         // la bannière aux couleurs du boss : vert ronce, bleu givre, violet de Mathis
         donjons: [donjon(rgb(56, 110, 48)), donjon(rgb(120, 180, 220)), donjon(rgb(80, 40, 110))],
-        maelys: [maelys(0), maelys(1)],
-        pimprenelle: [pimprenelle(0), pimprenelle(1)],
+        maelys: deux_images(MAELYS, 28.0, 36.0),
+        portrait_maelys: image_png(PORTRAIT_MAELYS),
+        pimprenelle: deux_images(PIMPRENELLE, 28.0, 36.0),
+        cochon_mouton: deux_images(COCHON_MOUTON, 20.0, 26.0),
+        portrait_pimprenelle: image_png(PORTRAIT_PIMPRENELLE),
         maisons: [0, 1, 2].map(|style| MODELES.iter().map(|modele| maison(*modele, style)).collect()),
         interieur: interieur(),
     }
@@ -2406,191 +2414,32 @@ fn mathis(orientation: i32, pas: bool) -> Texture2D {
     t.texture()
 }
 
-/// Maëlys, la sorcière des ronces (boss de la tour de la forêt) : 22 x 36 pixels.
-/// Longs cheveux bruns ondulés, cape noire doublée de bordeaux et bordée d'épines,
-/// corset de cuir lacé de vert, et une orbe noire où pulse une lueur verte.
-/// `image` : 0 ou 1 (le bas de la cape ondule, l'orbe pulse).
-fn maelys(image: i32) -> Texture2D {
-    let mut t = Toile::nouvelle(22, 36);
-    let peau = rgb(236, 200, 172);
-    let cheveux = rgb(56, 34, 28);
-    let meche = rgb(96, 62, 46);
-    let cape = rgb(26, 34, 30);
-    let doublure = rgb(96, 22, 44);
-    let epine = rgb(118, 168, 64);
-    let cuir = rgb(34, 26, 30);
-    let bottes = rgb(66, 42, 36);
-    let tunique = rgb(48, 52, 46);
-    let os = rgb(226, 214, 190);
-    let levres = rgb(110, 36, 66);
-    let lueur = if image == 0 { rgb(120, 230, 90) } else { rgb(196, 255, 150) };
+/// Les boss des tours, découpés dans des PNG de `assets/` : 2 images de 28 x 36 pixels
+/// côte à côte (immobile, puis en train d'attaquer), et un portrait pour les dialogues.
+const MAELYS: &[u8] = include_bytes!("../../assets/maelys.png");
+const PORTRAIT_MAELYS: &[u8] = include_bytes!("../../assets/portrait_maelys.png");
+const PIMPRENELLE: &[u8] = include_bytes!("../../assets/pimprenelle.png");
+const PORTRAIT_PIMPRENELLE: &[u8] = include_bytes!("../../assets/portrait_pimprenelle.png");
+/// Le cochon-mouton de Pimprenelle : 2 images de 20 x 26 pixels (immobile, puis il lance).
+const COCHON_MOUTON: &[u8] = include_bytes!("../../assets/cochon_mouton.png");
 
-    // la cape, évasée, au bas déchiqueté et bordé d'épines
-    t.triangle((11.0, 13.0), (1.0, 34.0), (21.0, 34.0), cape);
-    for x in 1..21 {
-        if (x + image) % 3 == 0 {
-            t.rect(x, 34, 1, 2, cape);
-        }
-    }
-    t.triangle((7.0, 16.0), (3.0, 33.0), (8.0, 33.0), doublure);
-    t.triangle((14.0, 16.0), (18.0, 33.0), (13.0, 33.0), doublure);
-    for x in (2..20).step_by(3) {
-        t.point(x, 32, epine);
-        t.point(x + 1, 31, epine);
-    }
-    // les longs cheveux, derrière les épaules
-    t.ellipse(11.0, 9.0, 7.5, 7.0, cheveux);
-    t.rect(4, 9, 14, 13, cheveux);
-    for (x, y) in [(4, 22), (6, 23), (15, 23), (17, 22)] {
-        t.rect(x, y, 2, 1, cheveux);
-    }
-    // les jambes : collants sombres, hautes bottes noires à boucle d'os
-    for x in [7, 12] {
-        t.rect(x, 26, 3, 4, rgb(44, 34, 40));
-        t.rect(x, 29, 3, 7, bottes);
-        t.rect(x, 29, 3, 1, teinte(bottes, 1.4));
-        t.point(x + 1, 32, os);
-    }
-    // la tunique sombre et le corset de cuir lacé de vert
-    t.rect(7, 14, 8, 12, tunique);
-    t.rect(7, 18, 8, 6, cuir);
-    for y in [19, 21] {
-        t.rect(10, y, 2, 1, epine);
-    }
-    t.rect(7, 23, 8, 1, rgb(92, 70, 52));
-    t.rect(10, 23, 2, 1, os);
-
-    // la tête
-    t.ellipse(11.0, 9.0, 5.0, 5.3, peau);
-    // regard mauvais : sourcils en V, yeux verts mi-clos
-    for (x, y) in [(7, 7), (8, 7), (9, 8), (14, 7), (13, 7), (12, 8)] {
-        t.point(x, y, cheveux);
-    }
-    t.rect(8, 9, 2, 1, rgb(40, 24, 30));
-    t.rect(12, 9, 2, 1, rgb(40, 24, 30));
-    t.point(9, 9, epine);
-    t.point(12, 9, epine);
-    // lèvres sombres, sourire en coin
-    t.rect(10, 12, 2, 1, levres);
-    t.point(12, 11, levres);
-    // la frange séparée au milieu, et les mèches qui tombent sur les épaules
-    t.ellipse(11.0, 4.5, 6.0, 2.6, cheveux);
-    t.point(10, 3, teinte(cheveux, 1.5));
-    t.rect(5, 6, 2, 12, cheveux);
-    t.rect(15, 6, 2, 12, cheveux);
-    for (x, y) in [(7, 3), (13, 3), (5, 9), (16, 11), (6, 14), (15, 16)] {
-        t.point(x, y, meche);
-    }
-    // le col sombre et la broche verte qui ferme la cape
-    t.rect(8, 14, 6, 1, cape);
-    t.rect(10, 14, 2, 1, lueur);
-
-    // le bras levé, qui brandit l'orbe
-    t.rect(5, 15, 2, 2, tunique);
-    t.rect(4, 12, 2, 5, tunique);
-    t.rect(4, 11, 2, 2, peau);
-    t.ellipse(4.5, 8.5, 2.7, 2.7, rgb(22, 18, 26));
-    t.ellipse(4.5, 7.6, 2.4, 1.6, rgb(64, 28, 78));
-    t.rect(2, 8, 5, 1, lueur);
-    t.point(4, 8, os);
-    // l'autre bras, le long du corps, enlacé par une ronce
-    t.rect(15, 15, 2, 7, tunique);
-    t.rect(15, 22, 2, 2, cuir);
-    for (x, y) in [(15, 16), (16, 18), (15, 20)] {
-        t.point(x, y, epine);
-    }
-    t.contour();
-    t.texture()
+/// Découpe les 2 images (de `largeur` x `hauteur` pixels) d'une planche.
+fn deux_images(octets: &[u8], largeur: f32, hauteur: f32) -> [Texture2D; 2] {
+    let planche = Image::from_file_with_format(octets, None).expect("planche illisible");
+    let image = |numero: usize| -> Texture2D {
+        let morceau = planche.sub_image(Rect::new(numero as f32 * largeur, 0.0, largeur, hauteur));
+        let texture = Texture2D::from_image(&morceau);
+        texture.set_filter(FilterMode::Nearest);
+        texture
+    };
+    [image(0), image(1)]
 }
 
-/// Pimprenelle, la reine du givre (boss de la tour de la montagne) : 22 x 36 pixels.
-/// Chignon blond, boucles d'oreilles dorées, couronne d'éclats de glace, robe bleu nuit
-/// bordée de givre, cape noire doublée de blanc, et une orbe de glace.
-/// `image` : 0 ou 1 (les flocons de la cape scintillent, l'orbe pulse).
-fn pimprenelle(image: i32) -> Texture2D {
-    let mut t = Toile::nouvelle(22, 36);
-    let peau = rgb(240, 206, 178);
-    let blond = rgb(196, 152, 92);
-    let clair = rgb(236, 204, 146);
-    let robe = rgb(34, 36, 66);
-    let givre = rgb(150, 210, 240);
-    let blanc = rgb(228, 238, 246);
-    let cape = rgb(22, 24, 38);
-    let or = rgb(214, 176, 82);
-    let sombre = rgb(30, 30, 50);
-    let lueur = if image == 0 { rgb(110, 200, 255) } else { rgb(210, 244, 255) };
-
-    // la cape noire, doublée de blanc givré, semée de flocons
-    t.triangle((11.0, 15.0), (0.0, 35.0), (22.0, 35.0), cape);
-    t.triangle((7.0, 18.0), (3.0, 34.0), (8.0, 34.0), blanc);
-    t.triangle((14.0, 18.0), (18.0, 34.0), (13.0, 34.0), blanc);
-    let flocons: [(i32, i32); 4] = if image == 0 { [(5, 31), (16, 29), (6, 26), (17, 33)] } else { [(6, 32), (15, 30), (5, 28), (16, 26)] };
-    for (x, y) in flocons {
-        t.point(x, y, givre);
-    }
-    // les jambes : collants sombres, bottes bleu nuit à revers de fourrure
-    for x in [7, 12] {
-        t.rect(x, 27, 3, 3, rgb(30, 28, 40));
-        t.rect(x, 30, 3, 6, rgb(40, 44, 70));
-        t.rect(x, 30, 3, 1, blanc);
-    }
-    // la robe bleu nuit, bordée de givre, et la ceinture à boucle d'or
-    t.rect(7, 16, 8, 12, robe);
-    t.rect(10, 17, 2, 10, teinte(robe, 1.35));
-    t.rect(9, 17, 1, 10, givre);
-    t.rect(12, 17, 1, 10, givre);
-    t.rect(7, 27, 8, 1, givre);
-    t.rect(7, 22, 8, 1, rgb(60, 52, 64));
-    t.rect(10, 22, 2, 1, or);
-    // le haut col pointu, derrière la nuque
-    t.triangle((6.0, 16.0), (9.0, 16.0), (6.0, 11.0), cape);
-    t.triangle((16.0, 16.0), (13.0, 16.0), (16.0, 11.0), cape);
-    t.point(6, 12, givre);
-    t.point(15, 12, givre);
-
-    // la tête
-    t.ellipse(11.0, 11.0, 5.0, 5.3, peau);
-    // les cheveux tirés en arrière et le chignon
-    t.ellipse(11.0, 7.5, 5.8, 3.0, blond);
-    t.ellipse(11.0, 3.0, 3.6, 2.8, blond);
-    for (x, y) in [(10, 1), (12, 2), (9, 3), (8, 6), (10, 5), (13, 6), (14, 7)] {
-        t.point(x, y, clair);
-    }
-    // deux boucles qui encadrent le visage, et les boucles d'oreilles
-    t.rect(5, 8, 1, 5, blond);
-    t.rect(16, 8, 1, 5, blond);
-    t.point(5, 14, or);
-    t.point(16, 14, or);
-    // la couronne d'éclats de glace
-    t.triangle((7.5, 6.0), (10.0, 6.0), (8.75, 3.0), givre);
-    t.triangle((9.5, 6.0), (12.5, 6.0), (11.0, 1.5), givre);
-    t.triangle((12.0, 6.0), (14.5, 6.0), (13.25, 3.0), givre);
-    t.point(11, 2, blanc);
-    // un regard glacial : yeux bleu pâle, trait d'eye-liner relevé
-    t.rect(8, 11, 2, 1, sombre);
-    t.rect(12, 11, 2, 1, sombre);
-    t.point(9, 11, givre);
-    t.point(12, 11, givre);
-    t.point(7, 10, sombre);
-    t.point(14, 10, sombre);
-    // lèvres violet sombre
-    t.rect(10, 14, 2, 1, rgb(84, 40, 96));
-    // le col bordé de givre
-    t.rect(8, 16, 6, 1, givre);
-
-    // le bras levé, qui brandit l'orbe de glace
-    t.rect(5, 17, 2, 2, robe);
-    t.rect(4, 14, 2, 5, robe);
-    t.rect(4, 13, 2, 2, peau);
-    t.ellipse(4.5, 10.5, 2.7, 2.7, rgb(20, 22, 34));
-    t.ellipse(4.5, 9.6, 2.4, 1.6, rgb(44, 64, 110));
-    t.rect(2, 10, 5, 1, lueur);
-    t.point(4, 10, blanc);
-    // l'autre bras, le long du corps, ganté de bleu nuit
-    t.rect(15, 17, 2, 7, robe);
-    t.rect(15, 24, 2, 2, rgb(40, 44, 70));
-    t.contour();
-    t.texture()
+/// Charge une image PNG entière, avec des pixels nets.
+fn image_png(octets: &[u8]) -> Texture2D {
+    let texture = Texture2D::from_file_with_format(octets, None);
+    texture.set_filter(FilterMode::Nearest);
+    texture
 }
 
 /// Tour de boss (donjon) : 48 x 100 pixels, soit 3 cases de large.

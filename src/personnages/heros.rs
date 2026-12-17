@@ -1,6 +1,6 @@
 //! Le héros : ses stats, son niveau, son inventaire et sa monture.
 
-use crate::arsenal::competences::Competences;
+use crate::arsenal::competences::{Amelioration, Competences};
 use crate::arsenal::elements::Element;
 use crate::arsenal::inventaire::Inventaire;
 use crate::arsenal::objets::Caracteristique;
@@ -35,6 +35,8 @@ pub struct Heros {
     pub xp: u32,
     /// Xp à atteindre pour passer au niveau suivant.
     pub xp_max: u32,
+    /// Points gagnés en montant de niveau, à dépenser dans le menu des compétences.
+    pub points_competence: u32,
     /// Stats de base, sans les bonus de l'équipement.
     pub competences: Competences,
     pub inventaire: Inventaire,
@@ -53,11 +55,12 @@ impl Heros {
             niveau: 1,
             xp: 0,
             xp_max: XP_MAX_DEPART,
+            points_competence: 0,
             competences: Competences {
                 pv: 100.0,
                 pv_max: 100.0,
                 force: 50,
-                portee: 4, // portée des sortilèges
+                portee: 3, // portée des sortilèges
                 regeneration: 1,
                 defense: 5,
                 vitesse_attaque: 50,
@@ -83,17 +86,28 @@ impl Heros {
         niveaux
     }
 
-    /// Passe au niveau suivant : les stats augmentent (dans leurs limites),
-    /// les PV remontent au maximum et le prochain niveau demande 50 % d'xp en plus.
+    /// Passe au niveau suivant : un point de compétence en plus,
+    /// et le prochain niveau demande 50 % d'xp en plus.
     fn monter_niveau(&mut self) {
         self.niveau += 1;
         self.xp_max = self.xp_max * 3 / 2;
-        self.competences.pv_max += 20.0;
-        self.competences.pv = self.competences.pv_max;
-        self.competences.force = (self.competences.force + 10).min(200);
-        self.competences.defense = (self.competences.defense + 2).min(50);
-        self.competences.vitesse_attaque = (self.competences.vitesse_attaque + 5).min(200);
-        self.competences.regeneration = (self.competences.regeneration + 1).min(10);
+        self.points_competence += 1;
+    }
+
+    /// Dépense des points de compétence pour améliorer une stat.
+    ///
+    /// Renvoie une erreur (la raison) s'il manque des points ou si la stat est au maximum.
+    pub fn ameliorer(&mut self, amelioration: Amelioration) -> Result<(), String> {
+        if amelioration.est_au_max(&self.competences) {
+            return Err(format!("{} est déjà au maximum", amelioration.nom()));
+        }
+        let cout = amelioration.cout();
+        if self.points_competence < cout {
+            return Err(format!("Il faut {} point(s) pour améliorer : {}", cout, amelioration.nom()));
+        }
+        self.points_competence -= cout;
+        amelioration.appliquer(&mut self.competences);
+        Ok(())
     }
 
     /// Rend des PV au héros, sans dépasser ses PV maximum.
@@ -197,5 +211,53 @@ impl Heros {
     /// Le héros est-il sur les épaules de Mathis ?
     pub fn est_sur_mathis(&self) -> bool {
         matches!(self.monture, Some(Monture::Mathis(_)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn heros() -> Heros {
+        Heros::new("Test", Element::Feu, Position { x: 0, y: 0 })
+    }
+
+    #[test]
+    fn monter_de_niveau_donne_un_point_sans_toucher_aux_stats() {
+        let mut heros = heros();
+        heros.competences.pv = 10.0;
+        let force = heros.competences.force;
+        assert_eq!(heros.gagner_xp(XP_MAX_DEPART), 1);
+        assert_eq!(heros.niveau, 2);
+        assert_eq!(heros.points_competence, 1);
+        assert_eq!(heros.competences.force, force);
+        assert_eq!(heros.competences.pv, 10.0); // pas de soin
+    }
+
+    #[test]
+    fn un_point_ameliore_une_stat() {
+        let mut heros = heros();
+        heros.points_competence = 1;
+        let force = heros.competences.force;
+        assert!(heros.ameliorer(Amelioration::Force).is_ok());
+        assert_eq!(heros.competences.force, force + 10);
+        assert_eq!(heros.points_competence, 0);
+        // plus de point : refusé
+        assert!(heros.ameliorer(Amelioration::Force).is_err());
+    }
+
+    #[test]
+    fn la_portee_coute_trois_points_et_s_arrete_au_plafond() {
+        let mut heros = heros();
+        heros.points_competence = 2;
+        assert!(heros.ameliorer(Amelioration::Portee).is_err());
+        heros.points_competence = 12;
+        for _ in 0..3 {
+            assert!(heros.ameliorer(Amelioration::Portee).is_ok());
+        }
+        assert_eq!(heros.competences.portee, 6);
+        // au plafond : refusé, et les points sont gardés
+        assert!(heros.ameliorer(Amelioration::Portee).is_err());
+        assert_eq!(heros.points_competence, 3);
     }
 }

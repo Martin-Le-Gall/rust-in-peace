@@ -17,6 +17,8 @@ pub enum TypeMonstre {
     Maelys,
     /// La reine du givre, boss de la tour de la montagne.
     Pimprenelle,
+    /// Son compagnon : il ne bouge pas, et lance de petites boules dans toute la salle.
+    CochonMouton,
 }
 
 impl TypeMonstre {
@@ -30,6 +32,7 @@ impl TypeMonstre {
             TypeMonstre::Mathis => "Mathis",
             TypeMonstre::Maelys => "Maëlys",
             TypeMonstre::Pimprenelle => "Pimprenelle",
+            TypeMonstre::CochonMouton => "Cochon-mouton",
         }
     }
 
@@ -44,6 +47,7 @@ impl TypeMonstre {
             TypeMonstre::Mathis => 10,
             TypeMonstre::Maelys => 150,
             TypeMonstre::Pimprenelle => 200,
+            TypeMonstre::CochonMouton => 40,
         }
     }
 }
@@ -71,13 +75,15 @@ impl Monstre {
             TypeMonstre::Gobelin => (60.0, 60.0, 50, 1, 1, 5, 120),
             TypeMonstre::Squelette => (70.0, 70.0, 60, 1, 0, 10, 90),
             TypeMonstre::Sorciere => (60.0, 60.0, 70, 4, 2, 5, 70),
-            TypeMonstre::Geant => (200.0, 200.0, 95, 2, 2, 20, 50),
+            TypeMonstre::Geant => (200.0, 200.0, 95, 1, 2, 20, 50),
             TypeMonstre::Dragon => (300.0, 300.0, 110, 3, 5, 28, 70),
-            TypeMonstre::Mathis => (150.0, 150.0, 5, 2, 0, 10, 60),
+            TypeMonstre::Mathis => (150.0, 150.0, 5, 1, 0, 10, 60),
             // elle frappe de loin avec son orbe de ronces
             TypeMonstre::Maelys => (260.0, 260.0, 80, 4, 3, 15, 85),
             // plus résistante, et la montagne la rend encore plus forte
             TypeMonstre::Pimprenelle => (320.0, 320.0, 100, 3, 4, 22, 75),
+            // petites boules, mais une portée qui couvre toute la salle
+            TypeMonstre::CochonMouton => (80.0, 80.0, 25, 20, 1, 5, 40),
         };
 
         let m = biome.multiplicateur();

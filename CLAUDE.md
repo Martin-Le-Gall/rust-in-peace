@@ -57,8 +57,9 @@ Ce qui reste à faire :
 | Dimitri, Hugo, Martin | départs : tour de Dimitri, Soulaire, Corné | les trois héros jouables |
 | Matteo | un peu partout | PNJ loufoque qui surgit près du héros à chaque changement de biome et toutes les minutes ; parfois poursuivi par un animal |
 | Brieuc Plantadinho | `carte.repaire_dragon` (437, 77), au sommet de l'arène de la citadelle de l'ESEO | boss final (`personnages/boss.rs`) : PV 600, Force 160, Portée 3, Régén 5, Défense 35, Vitesse 70, XP 500, élément Feu ; « Souffle de feu » (portée 3) et « Poing de fer » (portée 1, plus fort) ; il vole et crache du feu |
-| Maëlys | `Lieu::Tour(0)` (forêt), en (7, 3) | `TypeMonstre::Maelys`, sorcière des ronces : PV 260, Force 80, Portée 4, Régén 3, Défense 15, Vitesse 85, XP 150 ; cape noire et bordeaux bordée d'épines, orbe noire à lueur verte |
-| Pimprenelle | `Lieu::Tour(1)` (montagne), en (7, 3) | `TypeMonstre::Pimprenelle`, reine du givre : PV 320, Force 100, Portée 3, Régén 4, Défense 22, Vitesse 75, XP 200 (et ×1,75 en montagne) ; chignon blond, couronne de glace, robe bleu nuit, orbe de glace |
+| Maëlys | `Lieu::Tour(0)` (forêt), en (7, 3) | `TypeMonstre::Maelys`, sorcière des ronces : PV 260, Force 80, Portée 4, Régén 3, Défense 15, Vitesse 85, XP 150 ; longs cheveux bruns, cape verte, orbe ; image `assets/maelys.png` (2 × 28 × 36 px ; la 2e image quand elle attaque) et portrait `assets/portrait_maelys.png` (18 × 18) |
+| Pimprenelle | `Lieu::Tour(1)` (montagne), en (7, 3) | `TypeMonstre::Pimprenelle`, reine du givre : PV 320, Force 100, Portée 3, Régén 4, Défense 22, Vitesse 75, XP 200 (et ×1,75 en montagne) ; chignon blond, cape crème, tunique violette, orbe de glace ; image `assets/pimprenelle.png` (2 × 28 × 36 px, original dans `assets/brut/` ; la 2e image quand elle attaque) et portrait `assets/portrait_pimprenelle.png` (32 × 32) |
+| Cochon-mouton | `Lieu::Tour(1)`, en (9, 3), à droite de Pimprenelle | `TypeMonstre::CochonMouton` : PV 80, Force 25, Portée 20 (toute la salle), Régén 1, Défense 5, Vitesse 40 (un tir toutes les ~4 s), XP 40 ; ne bouge pas, lance des petites boules vertes (`Tir::Boulette`) ; image `assets/cochon_mouton.png` (2 × 20 × 26 px) |
 | Mathis | `Lieu::Tour(2)` (mer), en (7, 3) | `TypeMonstre::Mathis` : PV 150, Force 5 ; il répète « Je suis grand ! ». Avec M à côté de lui, on monte sur ses épaules (bug volontaire) : pas de 2 cases, il enjambe clôtures et rivières, et crie tous les 10 pas |
 
 ## Cases et symboles
@@ -84,5 +85,5 @@ Le symbole des meubles de chez Dimitri (`Case::Meuble`) est devenu `j`, pour lai
   (actions, déplacements, montures, mobs), `combat.rs` (vide).
 - `personnages/` : héros, monstres, animaux, PNJ, boss.
 - `fonctionnement/` : `graphique.rs` (boucle de jeu et dessin ; `graphique/menu.rs`,
-  `graphique/inventaire.rs`), `pixels.rs` (tout le pixel art, dessiné par le code), `terminal.rs`,
+  `graphique/inventaire.rs`), `pixels.rs` (le pixel art : dessiné par le code, sauf les héros, Matteo, Maëlys et Pimprenelle, découpés dans des PNG de `assets/`), `terminal.rs`,
   `messages.rs` (les textes communs aux deux modes), `sauvegarde.rs`.

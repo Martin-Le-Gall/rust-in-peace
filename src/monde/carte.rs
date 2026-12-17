@@ -8,7 +8,8 @@
 //!     chalets, mine, et le port face à l'île de sable (on y prend le dauphin).
 //! - Le détroit : la mer et un chapelet de petites îles.
 //! - L'île de sable (est) : oasis, campements, cité en ruine, citadelle de l'ESEO, et au milieu
-//!   de sa cour l'arène : un cylindre de pierre rempli de lave, où le boss attend.
+//!   de sa cour l'arène : un cylindre de pierre coiffé de lave. Sa porte mène à la salle
+//!   ronde où le boss attend (`interieurs::ARENE_FINALE`).
 //!
 //! Légende (X = obstacle) :
 //!
@@ -27,9 +28,11 @@
 //! | `O`     | Puits X  | aucun    |   | `A`     | Tente X  | aucun    |
 //! | `R`     | Ruine X  | aucun    |   | `!`     | Phare X  | aucun    |
 //! | `X`     | Rempart X| aucun    |   | `+`     | Dalle    | aucun    |
-//! | `V`     | Tour de Dimitri X | aucun |   | `U`     | Arène (sommet) | aucun |
+//! | `V`     | Tour de Dimitri X | aucun |   | `U`     | Arène (toit de lave) X | aucun |
 //! | `m`     | Maison X | aucun    |   | `u`     | Paroi d'arène X | aucun |
+//! | `a`     | Porte de l'arène | aucun |   | `L`     | Lave X (arène finale) | aucun |
 //! | `K`     | Tour de boss X | aucun |  | `k`     | Porte de la tour de boss | aucun |
+//! | `l`     | Lampadaire X (posé par le code) | Forêt | | | | |
 //!
 //! Les trois tours de boss (forêt, montagne, mer) sont repérées par `Carte::tours`.
 //!
@@ -45,6 +48,7 @@
 //!
 //! Le héros (`@`), Matteo (`M`) et le dragon (`D`) sont dessinés par-dessus par l'affichage.
 
+use crate::fonctionnement::pixels::bruit;
 use crate::mode_de_jeu::deplacement::Position;
 use crate::monde::biomes::Biome;
 
@@ -135,8 +139,8 @@ const PLAN: &str = "\
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~,,,,.T...T.T.........T.T....|%%%%%%%|..........................................................T.....T.T:::...mm..........:::................mmm.mmm.::.:::mm.......T............|%%%%%%%%%|.....:..Tmm......................^^YYY*YYY******************^****^^^****^**********Y*YYY^^^~~~KkK~~~~,,..,,,PP,PTP,,~~~~~,,,~~~~~~,,ssCsssssssssssssssssX++++++##################+++++UUUUUUUUUUU++++++#################++++++Xssssssssssssssssssss,,~~~~~
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~,,,,T.....T.T.T:::....T...T:..|%%%%%%%|..:...T......:.............::::::T..:::::....:........T...:.....mmT.T:::.mm.T.mm...T.:::.T............T.....mmm.:.mmm.::..mm.mmmmmm.........|%%%%%%%%%|....::...mm......................^^*Y****YY*****************^^^*********^***********YYY*Y^^^~~~HHHHHH,,.P,,,TT,T...,,~~~~~,~~~~~~~,,ssssssssssssssssssssX++++++##################+++++uUUUUUUUUUu++++++#################++++++Xssssssssssssssssssss,,~~~~~
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~,,,,......T...T.::..::::..T..:..||||.||||..:T.........:.............:mm..::::::..:.mm.:........mmm.:..T..mmT....:::....mm.....::.....................mmm.:.mmm..:::mm.mmmmmm.........|%%%%%%%%%|....:.........T.................^^*YYYYYY^******************^^^^*********^*********Y**YYYY^^^^^~~~~~~,,.TT,..PTT.T,,~~~~~~~~~~~~~~,,CssssssssssssCssssssX++++++##################+++++uuUUUUUUUuu++++++#################++++++XsssssssCssssssssssss,,~~~~~
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~,,,....T...T.....:......:::::.:T........mm..::.mmT.mm..:..mm........:.mm..mmm.::..T.mm::.....T..mmm.:...T..........:::T........::..T......................:............mmmmmm.......T.|%%%%%%%%%|....:........T..................^^Y*Y*YYY******************^^^^^********^^**********Y****Y*^^^^^^~~~~,,...PT..P.P,,~~~~~~~~~~~~~~~,,ssssssssssssssssssssX++++++##################++++++uuuuUuuuu+++++++#########n#######++++++XsssssssssssssCssssss,,~~~~~
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~,,,.......TTTT....::..........::...mm.....mm.:.:.mm..mm.::..mm.....mmm:.....mmm..:......:........Tmmm.:............mmm.:::.T...mm::.................T......:..mm.......T..:............T|%%%%%%%%%|...:............T........T.T....^^YY*YY*******^**********^*^^^^^*********^^^*******YY*Y**YY^^^^^^~~~~,,.PP.TPTTPT,,~~~~~~~~~~~~~~~,,ssCssCssssssssssssssX++++++##################+++++++uuuUuuu++++++++#################++++++Xssssssssssssssssssss,,~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~,,,....T...T.....:......:::::.:T........mm..::.mmT.mm..:..mm........:.mm..mmm.::..T.mm::.....T..mmm.:...T..........:::T........::..T......................:............mmmmmm.......T.|%%%%%%%%%|....:........T..................^^Y*Y*YYY******************^^^^^********^^**********Y****Y*^^^^^^~~~~,,...PT..P.P,,~~~~~~~~~~~~~~~,,ssssssssssssssssssssX++++++##################++++++uuuuuuuuu+++++++#########n#######++++++XsssssssssssssCssssss,,~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~,,,.......TTTT....::..........::...mm.....mm.:.:.mm..mm.::..mm.....mmm:.....mmm..:......:........Tmmm.:............mmm.:::.T...mm::.................T......:..mm.......T..:............T|%%%%%%%%%|...:............T........T.T....^^YY*YY*******^**********^*^^^^^*********^^^*******YY*Y**YY^^^^^^~~~~,,.PP.TPTTPT,,~~~~~~~~~~~~~~~,,ssCssCssssssssssssssX++++++##################+++++++uuuauuu++++++++#################++++++Xssssssssssssssssssss,,~~~~~
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~,,,........TT.....::..........TT:...mm.T.....::.:.......:::.........mmm::.........:......:.....mmm.mmm.:..........T.mmm.T.:::...mm::................mmm....:...mm..........:.............|%%%%%%%%%|...:...mm........................^^Y*Y*Y******************^^^^^^*******^**^^^*******YYYYY*YYY*^^^~~~~,,T.TPP.TT.,,~~~~~~~~~~~~~~~~,,ssssssssssssssssssssX++++++##################++++++++++++++++++++++#################++++++Xssssssssssssssssssss,,~~~~~
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~,,.................:..........mmm:T.......mm..:::::::::::..:.............:.........::......:..T.mmm....::.....................:::..::................mmm.mmm:...............:......T.....T|%%%%%%%%%|..:....mm........................^^Y*YYY**********^******^^^^^^^^**********^^*****^*YY^*YY**Y*Y^^^~~~,,.TP.T.TPTP,,~~~~~~~~~~~~~~~,,sssssssCssssssssssssX++++++##################++++++++++++++++++++++#################++++++XsssssssssssssCssssss,,~~~~~
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~:::::...............:...........mmm:........mm..........::...::............::.........:..T...:::.........:..mm.T...mm....T........:::::....................mmm:...........mmm.:.............|||||.|||||.::....................T.........^^*Y**Y***********^^***^^^**^^^^**^*******^^^*******Y*YY*YYYYY^^^~~~,,.T.T..TPTT,,~~~~~~~~~~~~~~~,,ssssssssssssssssssssX++++++##################++++++++++++++++++++###################++++++Xssssssssssssssssssss,,~~~~~
@@ -338,6 +342,8 @@ pub enum Case {
     Champ,
     Riviere,
     Pont,
+    /// Un lampadaire sur l'herbe, le long d'une rue : on ne passe pas dessus.
+    Lampadaire,
     // Désert
     Sable,
     Cactus,
@@ -364,10 +370,12 @@ pub enum Case {
     Dalle,
     /// La tour de Dimitri, en forme de cigarette électronique.
     Tour,
-    /// Le sommet de l'arène de l'ESEO, où se tient le boss (on y monte par l'escalier).
+    /// Le toit de l'arène de l'ESEO, un bassin de lave : on n'y monte pas.
     Arene,
-    /// La paroi de l'arène, autour de l'escalier.
+    /// La paroi de l'arène, autour de sa porte.
     MurArene,
+    /// La porte de l'arène : marcher dessus fait entrer (voir `interieurs::ARENE_FINALE`).
+    PorteArene,
     /// Une case d'une maison (voir `Modele`).
     Maison,
     // Intérieur de la tour de Dimitri
@@ -388,6 +396,8 @@ pub enum Case {
     Torche,
     /// La porte de sortie de la salle du boss.
     Sortie,
+    /// Le bassin de lave autour du cercle de l'arène finale.
+    Lave,
 }
 
 impl Case {
@@ -402,6 +412,7 @@ impl Case {
             '%' => Case::Champ,
             'w' => Case::Riviere,
             '=' => Case::Pont,
+            'l' => Case::Lampadaire,
             's' => Case::Sable,
             'C' => Case::Cactus,
             'P' => Case::Palmier,
@@ -425,6 +436,7 @@ impl Case {
             'V' => Case::Tour,
             'U' => Case::Arene,
             'u' => Case::MurArene,
+            'a' => Case::PorteArene,
             'm' => Case::Maison,
             'q' => Case::Parquet,
             'W' => Case::MurInterieur,
@@ -436,6 +448,7 @@ impl Case {
             'Q' => Case::Trone,
             'i' => Case::Torche,
             'E' => Case::Sortie,
+            'L' => Case::Lave,
             _ => panic!("Symbole inconnu dans le plan : '{}'", symbole),
         }
     }
@@ -449,6 +462,7 @@ impl Case {
             Case::Champ => '%',
             Case::Riviere => 'w',
             Case::Pont => '=',
+            Case::Lampadaire => 'l',
             Case::Sable => 's',
             Case::Cactus => 'C',
             Case::Palmier => 'P',
@@ -472,6 +486,7 @@ impl Case {
             Case::Tour => 'V',
             Case::Arene => 'U',
             Case::MurArene => 'u',
+            Case::PorteArene => 'a',
             Case::Maison => 'm',
             Case::Parquet => 'q',
             Case::MurInterieur => 'W',
@@ -483,6 +498,7 @@ impl Case {
             Case::Trone => 'Q',
             Case::Torche => 'i',
             Case::Sortie => 'E',
+            Case::Lave => 'L',
         }
     }
 
@@ -493,24 +509,24 @@ impl Case {
             Case::Sable => true,
             Case::Plage | Case::Ponton => true,
             Case::Neige | Case::LacGele => true,
-            Case::Dalle | Case::Arene => true,
+            Case::Dalle | Case::PorteArene => true,
             Case::Parquet | Case::Paillasson => true,
             Case::EntreeDonjon | Case::Tapis | Case::Sortie => true,
-            Case::Donjon | Case::Trone | Case::Torche => false,
+            Case::Donjon | Case::Trone | Case::Torche | Case::Lave => false,
             Case::Maison | Case::MurInterieur | Case::Meuble => false,
-            Case::Arbre | Case::Riviere => false,
+            Case::Arbre | Case::Riviere | Case::Lampadaire => false,
             Case::Cactus | Case::Palmier | Case::Oasis => false,
             Case::Eau => false,
             Case::Rocher | Case::Sapin => false,
             Case::Mur | Case::Porte | Case::Cloture | Case::Puits => false,
-            Case::Tente | Case::Ruine | Case::Phare | Case::Rempart | Case::Tour | Case::MurArene => false,
+            Case::Tente | Case::Ruine | Case::Phare | Case::Rempart | Case::Tour | Case::Arene | Case::MurArene => false,
         }
     }
 
     /// Biome de la case, ou `None` pour une construction.
     pub fn biome(&self) -> Option<Biome> {
         match self {
-            Case::Herbe | Case::Arbre | Case::Chemin | Case::Champ | Case::Riviere | Case::Pont => {
+            Case::Herbe | Case::Arbre | Case::Chemin | Case::Champ | Case::Riviere | Case::Pont | Case::Lampadaire => {
                 Some(Biome::Foret)
             }
             Case::Sable | Case::Cactus | Case::Palmier | Case::Oasis => Some(Biome::Desert),
@@ -518,10 +534,10 @@ impl Case {
             Case::Neige | Case::Rocher | Case::Sapin | Case::LacGele => Some(Biome::Montagne),
             Case::Mur | Case::Porte | Case::Cloture | Case::Puits => None,
             Case::Tente | Case::Ruine | Case::Phare | Case::Rempart | Case::Dalle | Case::Tour => None,
-            Case::Arene | Case::MurArene => None,
+            Case::Arene | Case::MurArene | Case::PorteArene => None,
             Case::Maison | Case::Parquet | Case::MurInterieur | Case::Meuble | Case::Paillasson => None,
             Case::Donjon | Case::EntreeDonjon => None,
-            Case::Tapis | Case::Trone | Case::Torche | Case::Sortie => None,
+            Case::Tapis | Case::Trone | Case::Torche | Case::Sortie | Case::Lave => None,
         }
     }
 }
@@ -538,8 +554,8 @@ pub struct Carte {
     pub soulaire: Position,
     /// Devant la porte de la tour de Dimitri, départ de Dimitri.
     pub tour_dimitri: Position,
-    /// Repaire du dragon : c'est là que Brieuc Plantadinho attend, pour le combat final.
-    pub repaire_dragon: Position,
+    /// Devant la porte de l'arène de l'ESEO, où Brieuc Plantadinho attend pour le combat final.
+    pub arene: Position,
     /// Devant la porte de chaque tour de boss : 0 forêt, 1 montagne, 2 mer
     /// (dans l'ordre de `interieurs::NOMS_DES_TOURS`).
     pub tours: [Position; 3],
@@ -560,10 +576,11 @@ impl Carte {
             panic!("Le plan fait {} × {} cases au lieu de {} × {}", carte.largeur, carte.hauteur, LARGEUR, HAUTEUR);
         }
         carte.meubles = poser_interieur(&mut carte.cases);
+        carte.poser_lampadaires();
         carte.corne = Position { x: 63, y: 109 };
         carte.soulaire = Position { x: 218, y: 91 };
         carte.tour_dimitri = Position { x: 160, y: 114 };
-        carte.repaire_dragon = Position { x: 437, y: 77 };
+        carte.arene = Position { x: 437, y: 82 };
         carte.tours = [
             Position { x: 169, y: 153 }, // dans une clairière de la forêt, au sud de la tour de Dimitri
             Position { x: 319, y: 102 }, // sur un replat enneigé, entre les rochers
@@ -598,7 +615,7 @@ impl Carte {
             corne: origine,
             soulaire: origine,
             tour_dimitri: origine,
-            repaire_dragon: origine,
+            arene: origine,
             tours: [origine; 3],
         }
     }
@@ -615,6 +632,69 @@ impl Carte {
             }
         }
         None
+    }
+
+    /// Les rues goudronnées : les chemins entourés de maisons (au moins 5 cases construites
+    /// à 6 cases ou moins). Une valeur par case, rangée après rangée.
+    pub fn rues(&self) -> Vec<bool> {
+        let (l, h) = (self.largeur, self.hauteur);
+        // somme[y][x] : nombre de cases construites dans le rectangle de (0, 0) à (x - 1, y - 1)
+        let mut somme = vec![0i32; (l + 1) * (h + 1)];
+        for y in 0..h {
+            for x in 0..l {
+                let construite = if est_construite(self.cases[y][x]) { 1 } else { 0 };
+                somme[(y + 1) * (l + 1) + x + 1] =
+                    construite + somme[y * (l + 1) + x + 1] + somme[(y + 1) * (l + 1) + x] - somme[y * (l + 1) + x];
+            }
+        }
+        let mut rue = vec![false; l * h];
+        for y in 0..h {
+            for x in 0..l {
+                if self.cases[y][x] != Case::Chemin {
+                    continue;
+                }
+                let (x0, y0) = (x.saturating_sub(6), y.saturating_sub(6));
+                let (x1, y1) = ((x + 7).min(l), (y + 7).min(h));
+                let autour = somme[y1 * (l + 1) + x1] - somme[y0 * (l + 1) + x1] - somme[y1 * (l + 1) + x0] + somme[y0 * (l + 1) + x0];
+                rue[y * l + x] = autour >= 5;
+            }
+        }
+        rue
+    }
+
+    /// Pose des lampadaires sur l'herbe le long des rues : pas collés à une maison,
+    /// ni à moins de 4 cases d'un autre.
+    fn poser_lampadaires(&mut self) {
+        let rue = self.rues();
+        let (l, h) = (self.largeur as i32, self.hauteur as i32);
+        let dans_la_carte = |x: i32, y: i32| x >= 0 && y >= 0 && x < l && y < h;
+        for y in 0..h {
+            for x in 0..l {
+                if self.cases[y as usize][x as usize] != Case::Herbe || bruit(x, y, 77) > 0.16 {
+                    continue;
+                }
+                let mut le_long_d_une_rue = false;
+                let mut colle_a_une_maison = false;
+                for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    let (vx, vy) = (x + dx, y + dy);
+                    if dans_la_carte(vx, vy) {
+                        le_long_d_une_rue |= rue[(vy * l + vx) as usize];
+                        colle_a_une_maison |= est_construite(self.cases[vy as usize][vx as usize]);
+                    }
+                }
+                let mut voisin_trop_pres = false;
+                for dy in -4..=0 {
+                    for dx in -4..=4 {
+                        if dans_la_carte(x + dx, y + dy) {
+                            voisin_trop_pres |= self.cases[(y + dy) as usize][(x + dx) as usize] == Case::Lampadaire;
+                        }
+                    }
+                }
+                if le_long_d_une_rue && !colle_a_une_maison && !voisin_trop_pres {
+                    self.cases[y as usize][x as usize] = Case::Lampadaire;
+                }
+            }
+        }
     }
 
     /// Nombre de colonnes.
@@ -697,6 +777,11 @@ fn debut_vue(centre: i32, taille_vue: i32, taille_carte: i32) -> i32 {
     } else {
         debut
     }
+}
+
+/// Un mur, une porte ou une maison : ce qui compte pour reconnaître une rue.
+fn est_construite(case: Case) -> bool {
+    matches!(case, Case::Mur | Case::Porte | Case::Maison)
 }
 
 /// Biome à une position, ou `None` hors de la carte ou sur une construction.

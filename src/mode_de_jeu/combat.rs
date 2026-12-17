@@ -5,12 +5,18 @@
 //! - clic droit : sortilège, qui vole jusqu'à la portée du héros.
 //!
 //! Les animaux passifs peuvent être touchés, mais ne perdent jamais de PV.
+//!
+//! Les ennemis frappent au contact (coup armé sur la case du héros, qui rate s'il en
+//! sort à temps) ou tirent de loin (projectile qui vole et qu'on peut esquiver).
+//! Brieuc crache un jet de flammes en cône.
 
 use crate::arsenal::competences::Competences;
 use crate::arsenal::elements::{multiplicateur, Element};
-use crate::mode_de_jeu::deplacement::{remettre_sur_la_carte, Evenement, Position};
+use crate::mode_de_jeu::deplacement::{Evenement, Position};
 use crate::mode_de_jeu::parties::Partie;
 use crate::monde::carte::Case;
+use crate::personnages::animaux::Espece;
+use crate::personnages::monstre::{Monstre, TypeMonstre};
 
 /// Vitesse des sortilèges, en cases par seconde.
 const VITESSE_SORT: f32 = 10.0;
@@ -24,6 +30,16 @@ const RYTHME_HEROS: f32 = 50.0;
 const RYTHME_ENNEMIS: f32 = 150.0;
 /// Allonge d'un coup d'arme, en cases, sans le bonus de la lance.
 const ALLONGE: u32 = 1;
+/// Vitesse des projectiles ennemis, en cases par seconde (assez lent pour esquiver).
+const VITESSE_PROJECTILE: f32 = 7.0;
+/// Le jet de flammes de Brieuc : temps de préparation (le cône s'allume),
+/// puis durée totale (les flammes brûlent jusqu'à la fin).
+pub const PREPARATION_SOUFFLE: f32 = 0.6;
+pub const DUREE_SOUFFLE: f32 = 1.0;
+/// Temps pour armer un coup au corps à corps : le héros a le temps de quitter la case visée.
+pub const PREPARATION_COUP: f32 = 0.45;
+/// Demi-ouverture du cône de flammes, en radians (environ 35°).
+const OUVERTURE_SOUFFLE: f32 = 0.6;
 
 /// Les quatre éléments, dans l'ordre où la molette les fait défiler.
 pub const ELEMENTS: [Element; 4] = [Element::Feu, Element::Eau, Element::Terre, Element::Glace];
@@ -57,9 +73,152 @@ enum Cible {
     Boss,
 }
 
+/// Un coup d'ennemi au contact, pour l'animation.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Coup {
+    /// Épée, dague : un coup de taille.
+    Lame,
+    /// Massue du géant : un coup lourd qui fait trembler le sol.
+    Massue,
+    Griffes,
+    Crocs,
+    Poing,
+}
+
+/// Ce qu'un ennemi lance de loin.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Tir {
+    /// Sorcière.
+    BouleMagique,
+    /// Dragon.
+    BouleDeFeu,
+    /// Maëlys.
+    Epines,
+    /// Pimprenelle.
+    Glace,
+    /// Le cochon-mouton.
+    Boulette,
+}
+
+/// Comment un monstre attaque.
+pub enum FaconDAttaquer {
+    CorpsACorps(Coup),
+    Distance(Tir),
+}
+
+/// La façon d'attaquer de chaque type de monstre.
+pub fn facon_d_attaquer(type_monstre: &TypeMonstre) -> FaconDAttaquer {
+    match type_monstre {
+        TypeMonstre::Squelette | TypeMonstre::Gobelin => FaconDAttaquer::CorpsACorps(Coup::Lame),
+        TypeMonstre::Geant => FaconDAttaquer::CorpsACorps(Coup::Massue),
+        TypeMonstre::Mathis => FaconDAttaquer::CorpsACorps(Coup::Poing),
+        TypeMonstre::Sorciere => FaconDAttaquer::Distance(Tir::BouleMagique),
+        TypeMonstre::Dragon => FaconDAttaquer::Distance(Tir::BouleDeFeu),
+        TypeMonstre::Maelys => FaconDAttaquer::Distance(Tir::Epines),
+        TypeMonstre::Pimprenelle => FaconDAttaquer::Distance(Tir::Glace),
+        TypeMonstre::CochonMouton => FaconDAttaquer::Distance(Tir::Boulette),
+    }
+}
+
+/// Le coup d'un animal (seuls les animaux agressifs attaquent).
+fn coup_d_animal(espece: &Espece) -> Coup {
+    match espece {
+        Espece::Requin | Espece::Dauphin | Espece::Baleine | Espece::Poisson => Coup::Crocs,
+        Espece::Loup
+        | Espece::Ours
+        | Espece::Lion
+        | Espece::Lynx
+        | Espece::Cheval
+        | Espece::Vache
+        | Espece::Cochon
+        | Espece::Mouton
+        | Espece::Elephant
+        | Espece::Girafe
+        | Espece::Zebre
+        | Espece::CrabeGeant
+        | Espece::Cerf
+        | Espece::Pingouin => Coup::Griffes,
+    }
+}
+
+/// Un projectile ennemi en vol : il va tout droit vers la case où était le héros
+/// au moment du tir, et s'arrête sur un obstacle.
+pub struct Projectile {
+    /// Position actuelle, en cases.
+    pub x: f32,
+    pub y: f32,
+    /// Direction du vol (longueur 1).
+    pub dx: f32,
+    pub dy: f32,
+    /// Distance qu'il peut encore parcourir, en cases.
+    reste: f32,
+    force: u32,
+    element: Element,
+    pub tir: Tir,
+    /// Qui l'a lancé (pour le message de blessure).
+    nom: &'static str,
+}
+
+/// Un coup au corps à corps en train d'être armé : il tombe sur la case visée au bout
+/// de `PREPARATION_COUP` secondes, et rate si le héros n'y est plus.
+pub struct CoupArme {
+    /// La case de l'attaquant (il ne bouge pas pendant qu'il arme).
+    pub de: Position,
+    /// La case où était le héros quand le coup a été armé.
+    pub cible: Position,
+    pub coup: Coup,
+    /// Secondes depuis le début de la préparation.
+    pub age: f32,
+    force: u32,
+    element: Element,
+    /// Qui frappe (pour le message de blessure).
+    nom: String,
+}
+
+/// Le jet de flammes de Brieuc : le cône s'allume, puis brûle.
+pub struct Souffle {
+    /// La case de Brieuc, d'où part le cône.
+    pub origine: Position,
+    /// Direction du jet (longueur 1).
+    pub dx: f32,
+    pub dy: f32,
+    /// Longueur du cône, en cases.
+    pub portee: u32,
+    /// Secondes depuis le début (préparation comprise).
+    pub age: f32,
+    force: u32,
+    element: Element,
+    /// Les flammes ont-elles déjà touché (une seule fois par jet) ?
+    a_brule: bool,
+}
+
+impl Souffle {
+    /// Cette case est-elle dans le cône de flammes ?
+    pub fn contient(&self, case: Position) -> bool {
+        let vx = (case.x - self.origine.x) as f32;
+        let vy = (case.y - self.origine.y) as f32;
+        let longueur = (vx * vx + vy * vy).sqrt();
+        if longueur < 0.5 || longueur > self.portee as f32 + 0.5 {
+            return false;
+        }
+        // l'angle entre la case et la direction du jet
+        let cosinus = (vx * self.dx + vy * self.dy) / longueur;
+        cosinus >= OUVERTURE_SOUFFLE.cos()
+    }
+
+    /// Les flammes sont-elles parties (après la préparation) ?
+    pub fn brule(&self) -> bool {
+        self.age >= PREPARATION_SOUFFLE
+    }
+}
+
 /// Fait avancer le combat de `dt` secondes : recharge et régénération du héros,
 /// vol des sortilèges, attaques des ennemis. Renvoie ce qui s'est passé.
 pub fn avancer_combat(partie: &mut Partie, dt: f32) -> Vec<Evenement> {
+    // le héros est mort : tout attend qu'il réapparaisse
+    if partie.heros_est_mort() {
+        return Vec::new();
+    }
     partie.recharge_heros = (partie.recharge_heros - dt).max(0.0);
     partie.heros.avancer_bonus(dt);
     regenerer(&mut partie.heros.competences, dt);
@@ -77,7 +236,13 @@ pub fn avancer_combat(partie: &mut Partie, dt: f32) -> Vec<Evenement> {
     }
 
     let mut evenements = avancer_sorts(partie, dt);
-    evenements.append(&mut attaques_des_ennemis(partie, dt));
+    attaques_des_ennemis(partie, dt);
+    evenements.append(&mut avancer_coups(partie, dt));
+    evenements.append(&mut avancer_projectiles(partie, dt));
+    evenements.append(&mut avancer_souffle(partie, dt));
+    if partie.heros_est_mort() {
+        evenements.push(mourir(partie));
+    }
     evenements
 }
 
@@ -175,9 +340,40 @@ pub fn distance(a: Position, b: Position) -> u32 {
     (a.x - b.x).unsigned_abs().max((a.y - b.y).unsigned_abs())
 }
 
+/// Direction (longueur 1) et distance du centre d'une case au centre d'une autre.
+fn vers(depuis: Position, cible: Position) -> (f32, f32, f32) {
+    let dx = (cible.x - depuis.x) as f32;
+    let dy = (cible.y - depuis.y) as f32;
+    let longueur = (dx * dx + dy * dy).sqrt().max(0.001);
+    (dx / longueur, dy / longueur, longueur)
+}
+
+/// Rien n'arrête un tir entre ces deux cases (arbre, mur, rocher…).
+pub fn ligne_degagee(partie: &Partie, depuis: Position, cible: Position) -> bool {
+    let (dx, dy, longueur) = vers(depuis, cible);
+    let mut pas = 0.25;
+    while pas < longueur {
+        let case = case_sur_la_ligne(depuis, dx, dy, pas);
+        if case != depuis && case != cible && arrete_les_sorts(partie, case) {
+            return false;
+        }
+        pas += 0.25;
+    }
+    true
+}
+
 /// Temps d'attente entre deux attaques, en secondes.
 fn delai(rythme: f32, vitesse_attaque: u32) -> f32 {
     rythme / vitesse_attaque.max(1) as f32
+}
+
+/// Combien de temps un ennemi garde sa pose d'attaque, en secondes.
+const DUREE_POSE_D_ATTAQUE: f32 = 0.5;
+
+/// Vrai juste après une attaque du monstre (pour l'afficher dans sa pose d'attaque).
+pub fn vient_d_attaquer(monstre: &Monstre) -> bool {
+    let attente = delai(RYTHME_ENNEMIS, monstre.competences.vitesse_attaque);
+    monstre.recharge > attente - DUREE_POSE_D_ATTAQUE
 }
 
 /// Direction (de longueur 1) du centre de la case `depuis` vers le point visé.
@@ -215,12 +411,12 @@ fn cible_en(partie: &Partie, case: Position) -> Option<Cible> {
 }
 
 /// Indique si un sortilège s'écrase sur cette case (mur, arbre, bord de la carte...).
-/// Il passe au-dessus de l'eau, des rivières et des clôtures.
+/// Il passe au-dessus de l'eau, de la lave, des rivières, des clôtures et des lampadaires.
 fn arrete_les_sorts(partie: &Partie, case: Position) -> bool {
     match partie.carte_actuelle().case(case) {
         Some(case) => {
             !case.est_praticable()
-                && !matches!(case, Case::Eau | Case::Riviere | Case::Oasis | Case::Cloture)
+                && !matches!(case, Case::Eau | Case::Lave | Case::Riviere | Case::Oasis | Case::Cloture | Case::Lampadaire)
         }
         None => true,
     }
@@ -312,25 +508,42 @@ fn avancer_sorts(partie: &mut Partie, dt: f32) -> Vec<Evenement> {
     evenements
 }
 
-/// Chaque monstre, animal agressif ou boss frappe le héros quand il est à sa portée,
-/// au rythme de sa vitesse d'attaque. Si le héros tombe à 0 PV, il retourne au départ.
-fn attaques_des_ennemis(partie: &mut Partie, dt: f32) -> Vec<Evenement> {
-    let mut evenements = Vec::new();
+/// Chaque ennemi attaque le héros quand il est à sa portée, au rythme de sa vitesse d'attaque :
+/// au contact, il arme un coup sur la case du héros (voir `avancer_coups`) ; de loin, un
+/// projectile part (s'il n'y a pas d'obstacle entre eux). Brieuc arme son poing au contact,
+/// et crache un jet de flammes de loin. Aucune attaque ne blesse ici : elles partent seulement.
+fn attaques_des_ennemis(partie: &mut Partie, dt: f32) {
     let heros = partie.heros.position;
-    let element_heros = partie.heros.competences.element;
-    let defense_heros = partie.heros.defense_totale();
-    let mut pertes = 0.0;
 
-    for monstre in partie.monstres.iter_mut() {
+    for index in 0..partie.monstres.len() {
+        let monstre = &mut partie.monstres[index];
         monstre.recharge = (monstre.recharge - dt).max(0.0);
+        let monstre = &partie.monstres[index];
         let c = &monstre.competences;
         if monstre.recharge > 0.0 || distance(monstre.position, heros) > c.portee {
             continue;
         }
-        monstre.recharge = delai(RYTHME_ENNEMIS, c.vitesse_attaque);
-        let perte = degats(c.force, Some(c.element), element_heros, defense_heros);
-        pertes += perte;
-        evenements.push(Evenement::HerosBlesse(monstre.type_monstre.nom().to_string(), perte));
+        let facon = facon_d_attaquer(&monstre.type_monstre);
+        if let FaconDAttaquer::Distance(_) = facon {
+            if !ligne_degagee(partie, monstre.position, heros) {
+                continue; // il attend d'avoir le héros en vue
+            }
+        }
+        let (position, force, element) = (monstre.position, c.force, c.element);
+        let nom = monstre.type_monstre.nom();
+        partie.monstres[index].recharge = delai(RYTHME_ENNEMIS, c.vitesse_attaque);
+        match facon {
+            FaconDAttaquer::CorpsACorps(coup) => {
+                let nom = nom.to_string();
+                partie.coups_armes.push(CoupArme { de: position, cible: heros, coup, age: 0.0, force, element, nom });
+            }
+            FaconDAttaquer::Distance(tir) => {
+                let (dx, dy, longueur) = vers(position, heros);
+                let x = position.x as f32 + 0.5;
+                let y = position.y as f32 + 0.5;
+                partie.projectiles.push(Projectile { x, y, dx, dy, reste: longueur, force, element, tir, nom });
+            }
+        }
     }
 
     for animal in partie.animaux.iter_mut() {
@@ -344,52 +557,165 @@ fn attaques_des_ennemis(partie: &mut Partie, dt: f32) -> Vec<Evenement> {
             continue;
         }
         animal.recharge = delai(RYTHME_ENNEMIS, c.vitesse_attaque);
-        let perte = degats(c.force, Some(c.element), element_heros, defense_heros);
-        pertes += perte;
-        evenements.push(Evenement::HerosBlesse(animal.espece.nom().to_string(), perte));
+        partie.coups_armes.push(CoupArme {
+            de: animal.position,
+            cible: heros,
+            coup: coup_d_animal(&animal.espece),
+            age: 0.0,
+            force: c.force,
+            element: c.element,
+            nom: animal.espece.nom().to_string(),
+        });
     }
 
-    if partie.boss_en(partie.boss.position).is_some() {
+    // Brieuc attend la fin de son jet de flammes avant d'attaquer de nouveau
+    if partie.boss_en(partie.boss.position).is_some() && partie.souffle.is_none() {
         let boss = &mut partie.boss;
         boss.recharge = (boss.recharge - dt).max(0.0);
         if boss.recharge <= 0.0 {
-            if let Some(attaque) = boss.attaque_a(distance(boss.position, heros)) {
-                let force = attaque.force;
-                let nom = format!("{} ({})", boss.nom, attaque.nom);
+            // on copie l'attaque : `boss` sera modifié juste après
+            let attaque = boss.attaque_a(distance(boss.position, heros)).map(|a| (a.nom, a.portee, a.force));
+            if let Some((nom_attaque, portee, force)) = attaque {
                 let c = &boss.competences;
+                let element = c.element;
                 boss.recharge = delai(RYTHME_ENNEMIS, c.vitesse_attaque);
-                let perte = degats(force, Some(c.element), element_heros, defense_heros);
-                pertes += perte;
-                evenements.push(Evenement::HerosBlesse(nom, perte));
+                if portee <= 1 {
+                    // une attaque de portée 1 se donne au contact (le Poing de fer)
+                    partie.coups_armes.push(CoupArme {
+                        de: boss.position,
+                        cible: heros,
+                        coup: Coup::Poing,
+                        age: 0.0,
+                        force,
+                        element,
+                        nom: format!("{} ({})", boss.nom, nom_attaque),
+                    });
+                } else {
+                    // de plus loin : le jet de flammes, dans la direction du héros
+                    let (dx, dy, _) = vers(boss.position, heros);
+                    partie.souffle = Some(Souffle {
+                        origine: boss.position,
+                        dx,
+                        dy,
+                        portee,
+                        age: 0.0,
+                        force,
+                        element,
+                        a_brule: false,
+                    });
+                }
             }
         }
     }
 
-    partie.heros.competences.pv -= pertes;
-    if partie.heros.competences.pv <= 0.0 {
-        evenements.push(mourir(partie));
+}
+
+/// Fait tomber les coups armés au bout de leur préparation : ils blessent le héros s'il est
+/// resté sur la case visée. Un attaquant vaincu entre-temps ne frappe pas.
+fn avancer_coups(partie: &mut Partie, dt: f32) -> Vec<Evenement> {
+    let mut evenements = Vec::new();
+    let element_heros = partie.heros.competences.element;
+    let defense_heros = partie.heros.defense_totale();
+    let mut index = 0;
+    while index < partie.coups_armes.len() {
+        partie.coups_armes[index].age += dt;
+        if partie.coups_armes[index].age < PREPARATION_COUP {
+            index += 1;
+            continue;
+        }
+        let coup = partie.coups_armes.remove(index);
+        let de = coup.de;
+        let encore_la = partie.monstre_en(de).is_some() || partie.animal_en(de).is_some() || partie.boss_en(de).is_some();
+        if !encore_la {
+            continue;
+        }
+        evenements.push(Evenement::EnnemiFrappe(de, coup.cible, coup.coup));
+        if partie.heros.position == coup.cible {
+            let perte = degats(coup.force, Some(coup.element), element_heros, defense_heros);
+            partie.heros.competences.pv -= perte;
+            evenements.push(Evenement::HerosBlesse(coup.nom, perte));
+        }
     }
     evenements
 }
 
-/// Le héros tombe : il laisse sa monture sur place, sort de la tour
-/// et se réveille à son départ avec tous ses PV (il garde son niveau et son xp).
-fn mourir(partie: &mut Partie) -> Evenement {
-    if let Some(monture) = partie.heros.descendre() {
-        let ici = partie.heros.position;
-        remettre_sur_la_carte(partie, monture, ici);
+/// Fait voler les projectiles ennemis : ils blessent le héros s'ils entrent sur sa case,
+/// et disparaissent sur un obstacle ou au bout de leur course.
+fn avancer_projectiles(partie: &mut Partie, dt: f32) -> Vec<Evenement> {
+    let mut evenements = Vec::new();
+    let element_heros = partie.heros.competences.element;
+    let defense_heros = partie.heros.defense_totale();
+    let mut index = 0;
+    while index < partie.projectiles.len() {
+        let projectile = &mut partie.projectiles[index];
+        let depart = Position { x: projectile.x.floor() as i32, y: projectile.y.floor() as i32 };
+        // au plus 0,35 case par image (dt <= 0,05 s) : il ne saute pas de case
+        let avance = (VITESSE_PROJECTILE * dt).min(projectile.reste);
+        projectile.x += projectile.dx * avance;
+        projectile.y += projectile.dy * avance;
+        projectile.reste -= avance;
+        let case = Position { x: projectile.x.floor() as i32, y: projectile.y.floor() as i32 };
+        let (force, element, nom, au_bout) = (projectile.force, projectile.element, projectile.nom, projectile.reste <= 0.0);
+
+        if case == partie.heros.position {
+            let perte = degats(force, Some(element), element_heros, defense_heros);
+            partie.heros.competences.pv -= perte;
+            evenements.push(Evenement::HerosBlesse(nom.to_string(), perte));
+            partie.projectiles.remove(index);
+            continue;
+        }
+        let bloque = case != depart && arrete_les_sorts(partie, case);
+        if au_bout || bloque {
+            partie.projectiles.remove(index);
+            continue;
+        }
+        index += 1;
     }
-    partie.sortir_de_la_tour(); // ne fait rien si on est déjà dans le monde
+    evenements
+}
+
+/// Fait avancer le jet de flammes de Brieuc : après la préparation, il brûle le héros
+/// une fois s'il est dans le cône, puis s'éteint.
+fn avancer_souffle(partie: &mut Partie, dt: f32) -> Vec<Evenement> {
+    let mut evenements = Vec::new();
+    let heros = partie.heros.position;
+    let element_heros = partie.heros.competences.element;
+    let defense_heros = partie.heros.defense_totale();
+    let souffle = match &mut partie.souffle {
+        Some(souffle) => souffle,
+        None => return evenements,
+    };
+    souffle.age += dt;
+    if souffle.brule() && !souffle.a_brule {
+        souffle.a_brule = true;
+        if souffle.contient(heros) {
+            let perte = degats(souffle.force, Some(souffle.element), element_heros, defense_heros);
+            partie.heros.competences.pv -= perte;
+            let nom = format!("{} (Souffle de feu)", partie.boss.nom);
+            evenements.push(Evenement::HerosBlesse(nom, perte));
+        }
+    }
+    if souffle.age >= DUREE_SOUFFLE {
+        partie.souffle = None;
+    }
+    evenements
+}
+
+/// Le héros tombe à 0 PV : il reste sur place jusqu'à ce que le joueur le fasse
+/// réapparaître (`Action::Reapparaitre`).
+fn mourir(partie: &mut Partie) -> Evenement {
+    partie.heros.competences.pv = 0.0;
     partie.sorts.clear();
-    let depart = partie.personnage.depart(&partie.carte);
-    partie.heros.position = depart;
-    partie.heros.competences.pv = partie.heros.competences.pv_max;
+    partie.projectiles.clear();
+    partie.coups_armes.clear();
+    partie.souffle = None;
     Evenement::HerosMort
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mode_de_jeu::deplacement::{deplacer_mobs, Action, Direction};
     use crate::mode_de_jeu::parties::{Lieu, Personnage};
     use crate::monde::biomes::Biome;
     use crate::personnages::animaux::{Animal, Espece};
@@ -525,11 +851,12 @@ mod tests {
         partie.animaux.push(Animal::new(Espece::Loup, Position { x: h.x + 3, y: h.y }));
         partie.animaux.push(Animal::new(Espece::Vache, Position { x: h.x - 1, y: h.y }));
         let pv = partie.heros.competences.pv;
-        attaques_des_ennemis(&mut partie, 0.1);
+        laisser_passer(&mut partie, 1.0);
         assert_eq!(partie.heros.competences.pv, pv); // loup trop loin, vache passive
+        assert!(partie.coups_armes.is_empty());
         partie.animaux[0].position = Position { x: h.x + 1, y: h.y + 1 };
-        let evenements = attaques_des_ennemis(&mut partie, 0.1);
-        assert!(matches!(&evenements[..], [Evenement::HerosBlesse(nom, _)] if nom == "Loup"));
+        let evenements = laisser_passer(&mut partie, PREPARATION_COUP + 0.05);
+        assert!(matches!(&evenements[..], [Evenement::EnnemiFrappe(_, _, Coup::Griffes), Evenement::HerosBlesse(nom, _)] if nom == "Loup"));
         assert!(partie.heros.competences.pv < pv);
     }
 
@@ -559,15 +886,191 @@ mod tests {
     }
 
     #[test]
-    fn a_zero_pv_le_heros_revient_au_depart() {
+    fn a_zero_pv_le_heros_attend_puis_reapparait_a_sa_sauvegarde() {
         let mut partie = partie_vide();
+        let sauvegarde = Position { x: 100, y: 100 };
+        partie.point_de_reapparition = sauvegarde;
+        let sac = partie.heros.inventaire.sac.len();
         partie.entrer_dans_la_tour(1);
         partie.heros.competences.pv = 0.5;
-        partie.heros.position = Position { x: 7, y: 4 }; // juste sous Pimprenelle
-        let evenements = attaques_des_ennemis(&mut partie, 0.1);
+        let ici = Position { x: 7, y: 6 };
+        partie.heros.position = ici;
+        // un squelette au contact (Pimprenelle, elle, tire de loin)
+        partie.monstres.push(Monstre::new(TypeMonstre::Squelette, Biome::Foret, Position { x: 7, y: 7 }));
+        let evenements = laisser_passer(&mut partie, PREPARATION_COUP + 0.05);
         assert!(evenements.iter().any(|e| matches!(e, Evenement::HerosMort)));
+        // la partie attend : le héros est toujours dans la tour, sans PV, et ne bouge plus
+        assert!(partie.heros_est_mort());
+        assert_eq!(partie.lieu(), Lieu::Tour(1));
+        assert!(avancer_combat(&mut partie, 1.0).is_empty());
+        assert!(matches!(partie.executer(Action::Bouger(Direction::Bas)), Some(Evenement::PasPret)));
+        assert_eq!(partie.heros.position, ici);
+        // le joueur valide : retour au point de sauvegarde, avec tout son sac
+        assert!(matches!(partie.executer(Action::Reapparaitre), Some(Evenement::Reapparition)));
         assert_eq!(partie.lieu(), Lieu::Monde);
-        assert_eq!(partie.heros.position, Personnage::Martin.depart(&partie.carte));
+        assert_eq!(partie.heros.position, sauvegarde);
         assert_eq!(partie.heros.competences.pv, partie.heros.competences.pv_max);
+        assert_eq!(partie.heros.inventaire.sac.len(), sac);
+    }
+
+    /// Fait avancer le combat pendant `secondes`, par petites images ; renvoie tous les événements.
+    fn laisser_passer(partie: &mut Partie, secondes: f32) -> Vec<Evenement> {
+        let mut evenements = Vec::new();
+        let mut temps = 0.0;
+        while temps < secondes {
+            evenements.append(&mut avancer_combat(partie, 0.02));
+            temps += 0.02;
+        }
+        evenements
+    }
+
+    fn blesse(evenements: &[Evenement]) -> bool {
+        evenements.iter().any(|e| matches!(e, Evenement::HerosBlesse(..)))
+    }
+
+    #[test]
+    fn le_squelette_arme_son_coup_et_frappe_si_on_reste_la() {
+        let mut partie = partie_vide();
+        let h = partie.heros.position;
+        partie.monstres.push(Monstre::new(TypeMonstre::Squelette, Biome::Foret, Position { x: h.x + 1, y: h.y }));
+        // il arme son coup : rien ne tombe encore
+        let evenements = avancer_combat(&mut partie, 0.01);
+        assert!(evenements.is_empty());
+        assert_eq!(partie.coups_armes.len(), 1);
+        assert!(partie.projectiles.is_empty());
+        // le héros reste sur sa case : la lame tombe
+        let evenements = laisser_passer(&mut partie, PREPARATION_COUP);
+        assert!(evenements.iter().any(|e| matches!(e, Evenement::EnnemiFrappe(_, _, Coup::Lame))));
+        assert!(blesse(&evenements));
+        assert!(partie.coups_armes.is_empty());
+    }
+
+    #[test]
+    fn on_esquive_un_coup_au_corps_a_corps_en_quittant_sa_case() {
+        let mut partie = partie_vide();
+        let h = partie.heros.position;
+        partie.monstres.push(Monstre::new(TypeMonstre::Geant, Biome::Foret, Position { x: h.x + 1, y: h.y }));
+        avancer_combat(&mut partie, 0.01);
+        // un pas de côté pendant la préparation, en restant au contact du géant
+        partie.heros.position = Position { x: h.x, y: h.y + 1 };
+        let evenements = laisser_passer(&mut partie, PREPARATION_COUP);
+        assert!(evenements.iter().any(|e| matches!(e, Evenement::EnnemiFrappe(_, _, Coup::Massue))));
+        assert!(!blesse(&evenements));
+        // pendant qu'il arme, il ne bouge pas
+        partie.heros.position = Position { x: h.x - 3, y: h.y };
+        avancer_combat(&mut partie, 0.01);
+        assert!(partie.coups_armes.is_empty()); // trop loin pour un nouveau coup
+    }
+
+    #[test]
+    fn un_ennemi_vaincu_pendant_qu_il_arme_ne_frappe_pas() {
+        let mut partie = partie_vide();
+        let h = partie.heros.position;
+        partie.monstres.push(Monstre::new(TypeMonstre::Gobelin, Biome::Foret, Position { x: h.x + 1, y: h.y }));
+        avancer_combat(&mut partie, 0.01);
+        partie.monstres.clear();
+        let evenements = laisser_passer(&mut partie, PREPARATION_COUP);
+        assert!(evenements.is_empty());
+        assert!(partie.coups_armes.is_empty());
+    }
+
+    #[test]
+    fn le_loup_ne_bouge_pas_pendant_qu_il_arme() {
+        let mut partie = partie_vide();
+        let h = partie.heros.position;
+        let loup = Position { x: h.x + 1, y: h.y };
+        partie.animaux.push(Animal::new(Espece::Loup, loup));
+        avancer_combat(&mut partie, 0.01);
+        partie.heros.position = Position { x: h.x - 1, y: h.y };
+        deplacer_mobs(&mut partie);
+        assert_eq!(partie.animaux[0].position, loup);
+    }
+
+    #[test]
+    fn le_cochon_mouton_tire_dans_toute_la_salle() {
+        let mut partie = partie_vide();
+        partie.entrer_dans_la_tour(1); // la tour de Pimprenelle
+        partie.monstres.retain(|m| matches!(m.type_monstre, TypeMonstre::CochonMouton));
+        assert_eq!(partie.monstres.len(), 1);
+        // le héros reste à l'entrée, à 6 cases : le cochon-mouton tire quand même
+        partie.heros.position = crate::monde::interieurs::ARRIVEE;
+        avancer_combat(&mut partie, 0.01);
+        assert_eq!(partie.projectiles.len(), 1);
+        assert!(matches!(partie.projectiles[0].tir, Tir::Boulette));
+    }
+
+    #[test]
+    fn la_sorciere_tire_un_projectile_qu_on_peut_esquiver() {
+        let mut partie = partie_vide();
+        let h = partie.heros.position;
+        partie.monstres.push(Monstre::new(TypeMonstre::Sorciere, Biome::Foret, Position { x: h.x + 3, y: h.y }));
+        assert!(!vient_d_attaquer(&partie.monstres[0]));
+        // le tir part, mais ne touche pas tout de suite
+        let evenements = avancer_combat(&mut partie, 0.01);
+        assert!(!blesse(&evenements));
+        assert_eq!(partie.projectiles.len(), 1);
+        assert!(matches!(partie.projectiles[0].tir, Tir::BouleMagique));
+        assert!(vient_d_attaquer(&partie.monstres[0]));
+        // le héros reste là : la boule arrive et le blesse
+        assert!(blesse(&laisser_passer(&mut partie, 0.5)));
+
+        // un autre tir ; cette fois, le héros fait un pas de côté
+        let mut partie = partie_vide();
+        partie.monstres.push(Monstre::new(TypeMonstre::Sorciere, Biome::Foret, Position { x: h.x + 3, y: h.y }));
+        avancer_combat(&mut partie, 0.01);
+        partie.heros.position = Position { x: h.x, y: h.y + 1 };
+        partie.monstres[0].recharge = 10.0; // elle ne retire pas
+        assert!(!blesse(&laisser_passer(&mut partie, 0.6)));
+        assert!(partie.projectiles.is_empty());
+    }
+
+    #[test]
+    fn le_squelette_poursuit_le_heros_et_la_sorciere_garde_ses_distances() {
+        let mut partie = partie_vide();
+        let h = partie.heros.position;
+        partie.monstres.push(Monstre::new(TypeMonstre::Squelette, Biome::Foret, Position { x: h.x + 4, y: h.y }));
+        deplacer_mobs(&mut partie);
+        assert_eq!(distance(partie.monstres[0].position, h), 3);
+
+        // la sorcière au contact recule ; à bonne distance, elle reste
+        let mut partie = partie_vide();
+        partie.monstres.push(Monstre::new(TypeMonstre::Sorciere, Biome::Foret, Position { x: h.x + 1, y: h.y }));
+        deplacer_mobs(&mut partie);
+        assert_eq!(distance(partie.monstres[0].position, h), 2);
+        let place = partie.monstres[0].position;
+        deplacer_mobs(&mut partie);
+        assert_eq!(partie.monstres[0].position, place);
+    }
+
+    #[test]
+    fn le_loup_ne_s_approche_qu_a_trois_cases() {
+        let mut partie = partie_vide();
+        let h = partie.heros.position;
+        partie.animaux.push(Animal::new(Espece::Loup, Position { x: h.x + 3, y: h.y }));
+        deplacer_mobs(&mut partie);
+        assert_eq!(distance(partie.animaux[0].position, h), 2);
+    }
+
+    #[test]
+    fn le_jet_de_flammes_de_brieuc_brule_ceux_qui_restent_dans_le_cone() {
+        let mut partie = partie_vide();
+        partie.entrer_dans_l_arene();
+        let boss = partie.boss.position;
+        // à deux cases sous Brieuc : il prépare son jet de flammes
+        partie.heros.position = Position { x: boss.x, y: boss.y + 2 };
+        let evenements = avancer_combat(&mut partie, 0.01);
+        assert!(!blesse(&evenements));
+        assert!(partie.souffle.as_ref().is_some_and(|s| s.contient(Position { x: boss.x, y: boss.y + 2 })));
+        // le héros reste dans le cône : il brûle
+        assert!(blesse(&laisser_passer(&mut partie, PREPARATION_SOUFFLE + 0.05)));
+
+        // cette fois, il s'écarte pendant la préparation
+        let mut partie = partie_vide();
+        partie.entrer_dans_l_arene();
+        partie.heros.position = Position { x: boss.x, y: boss.y + 2 };
+        avancer_combat(&mut partie, 0.01);
+        partie.heros.position = Position { x: boss.x + 3, y: boss.y - 3 };
+        assert!(!blesse(&laisser_passer(&mut partie, DUREE_SOUFFLE)));
+        assert!(partie.souffle.is_none());
     }
 }

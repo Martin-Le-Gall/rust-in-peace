@@ -3,7 +3,7 @@ use std::io;
 
 use crate::fonctionnement::messages::{texte_evenement, texte_position};
 use crate::fonctionnement::sauvegarde;
-use crate::mode_de_jeu::deplacement::{deplacer_mobs, Action, Direction, Position};
+use crate::mode_de_jeu::deplacement::{deplacer_mobs, Action, Direction, Evenement, Position};
 use crate::mode_de_jeu::parties::{Partie, Personnage, PERSONNAGES};
 use crate::monde::carte::coin_vue;
 
@@ -15,6 +15,12 @@ const VUE_HAUTEUR: i32 = 20;
 const ACTIONS_ENTRE_MATTEO: u32 = 40;
 /// Après un changement de biome, Matteo ne revient pas avant ce nombre d'actions.
 const ACTIONS_MIN_MATTEO: u32 = 5;
+
+/// Ce que le joueur tape : une action de jeu, ou sauvegarder.
+enum Commande {
+    Jouer(Action),
+    Sauvegarder,
+}
 
 /// Lance une partie dans le terminal, jusqu'à ce que le joueur quitte.
 /// La progression du héros est reprise au début et enregistrée à la fin.
@@ -52,19 +58,51 @@ pub fn jouer() {
             }
         }
         afficher_carte(&partie);
-        match partie.executer(lire_action()) {
+        let action = match lire_commande() {
+            Commande::Jouer(action) => action,
+            Commande::Sauvegarder => {
+                match sauvegarde::enregistrer(&mut partie) {
+                    Ok(()) => println!("Partie sauvegardée : tu réapparaîtras ici."),
+                    Err(erreur) => println!("{}", erreur),
+                }
+                continue;
+            }
+        };
+        match partie.executer(action) {
             Some(evenement) => {
-                let texte = texte_evenement(&evenement, &partie);
-                if !texte.is_empty() {
-                    println!("{}", texte);
+                montrer(&evenement, &partie);
+                if let Evenement::HerosMort = evenement {
+                    mourir(&mut partie);
                 }
             }
             None => break,
         }
     }
-    match sauvegarde::enregistrer(&partie) {
+    match sauvegarde::enregistrer(&mut partie) {
         Ok(()) => println!("Progression enregistrée."),
         Err(erreur) => println!("{}", erreur),
+    }
+}
+
+/// Écrit le texte d'un événement, s'il y en a un.
+fn montrer(evenement: &Evenement, partie: &Partie) {
+    let texte = texte_evenement(evenement, partie);
+    if !texte.is_empty() {
+        println!("{}", texte);
+    }
+}
+
+/// Le héros est mort : on sauvegarde (son sac est gardé), puis le joueur valide
+/// avec Entrée pour réapparaître à son dernier point de sauvegarde.
+fn mourir(partie: &mut Partie) {
+    if let Err(erreur) = sauvegarde::enregistrer(partie) {
+        println!("{}", erreur);
+    }
+    println!("*** TU ES MORT *** (Entrée pour réapparaître)");
+    let mut saisie = String::new();
+    let _ = io::stdin().read_line(&mut saisie); // n'importe quelle réponse valide
+    if let Some(evenement) = partie.executer(Action::Reapparaitre) {
+        montrer(&evenement, partie);
     }
 }
 
@@ -127,25 +165,26 @@ fn afficher_carte(partie: &Partie) {
     println!("{}", texte_position(partie));
 }
 
-/// Lit une touche au clavier et la traduit en action.
+/// Lit une touche au clavier et la traduit en commande.
 ///
-/// z / q / s / d : se déplacer, m : monter, n : descendre, x : quitter.
-fn lire_action() -> Action {
+/// z / q / s / d : se déplacer, f : monter ou descendre, v : sauvegarder,
+/// x : quitter (en sauvegardant).
+fn lire_commande() -> Commande {
     loop {
-        println!("Action (z q s d : bouger, m : monter, n : descendre, x : quitter) :");
+        println!("Action (z q s d : bouger, f : monter / descendre, v : sauvegarder, x : quitter) :");
         let mut saisie = String::new();
         match io::stdin().read_line(&mut saisie) {
-            Ok(0) | Err(_) => return Action::Quitter, // fin de l'entrée (Ctrl+D) ou erreur
+            Ok(0) | Err(_) => return Commande::Jouer(Action::Quitter), // fin de l'entrée (Ctrl+D) ou erreur
             Ok(_) => {}
         }
         match saisie.trim() {
-            "z" => return Action::Bouger(Direction::Haut),
-            "s" => return Action::Bouger(Direction::Bas),
-            "q" => return Action::Bouger(Direction::Gauche),
-            "d" => return Action::Bouger(Direction::Droite),
-            "m" => return Action::Monter,
-            "n" => return Action::Descendre,
-            "x" => return Action::Quitter,
+            "z" => return Commande::Jouer(Action::Bouger(Direction::Haut)),
+            "s" => return Commande::Jouer(Action::Bouger(Direction::Bas)),
+            "q" => return Commande::Jouer(Action::Bouger(Direction::Gauche)),
+            "d" => return Commande::Jouer(Action::Bouger(Direction::Droite)),
+            "f" => return Commande::Jouer(Action::Interagir),
+            "v" => return Commande::Sauvegarder,
+            "x" => return Commande::Jouer(Action::Quitter),
             _ => println!("Touche inconnue."),
         }
     }
