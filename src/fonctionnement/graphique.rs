@@ -5,7 +5,7 @@
 //! vit ici, dans la structure `Affichage`, sans jamais toucher aux règles du jeu.
 
 use macroquad::color::{Color, BLACK, WHITE};
-use macroquad::input::{is_key_down, is_key_pressed, is_quit_requested, prevent_quit, KeyCode};
+use macroquad::input::{is_key_down, is_key_pressed, is_mouse_button_down, is_mouse_button_pressed, is_quit_requested, mouse_position, mouse_wheel, prevent_quit, KeyCode, MouseButton};
 use macroquad::math::{vec2, Rect};
 use macroquad::rand::gen_range;
 use macroquad::shapes::{draw_circle, draw_circle_lines, draw_ellipse, draw_ellipse_lines, draw_line, draw_rectangle, draw_rectangle_lines, draw_triangle};
@@ -16,8 +16,12 @@ use macroquad::window::{clear_background, next_frame, screen_height, screen_widt
 
 use super::pixels::{self, bruit, rgb, Bords, Perso, Tuiles, MAISON_AU_DESSUS, PIX};
 use crate::fonctionnement::messages::{texte_evenement, texte_position};
+use crate::arsenal::competences::Competences;
+use crate::arsenal::elements::{nom_element, Element};
+use crate::arsenal::objets::Arme;
 use crate::fonctionnement::sauvegarde;
-use crate::mode_de_jeu::deplacement::{deplacer_mobs, Action, Direction, Position};
+use crate::mode_de_jeu::combat::{avancer_combat, numero_element, Visee, ELEMENTS};
+use crate::mode_de_jeu::deplacement::{deplacer_mobs, Action, Direction, Evenement, Position};
 use crate::mode_de_jeu::parties::{Lieu, Partie, Personnage, Poursuite, AVANCE_MATTEO, ATTENTE_MIN_MATTEO, PERIODE_MATTEO};
 use crate::monde::biomes::Biome;
 use crate::monde::carte::{Carte, Case, Maison, Meuble, MODELES};
@@ -50,6 +54,14 @@ const PERIODE_MOBS: f32 = 0.7;
 const DUREE_PAS_MOB: f32 = 0.35;
 /// Durée d'un pas de Matteo quand il est poursuivi (il court plus vite que le héros).
 const DUREE_PAS_MATTEO: f32 = 0.14;
+/// Durée de l'animation d'un coup d'arme, en secondes.
+const DUREE_COUP: f32 = 0.22;
+/// Durée de vie d'un chiffre de dégâts qui monte au-dessus d'une case.
+const DUREE_CHIFFRE: f32 = 0.9;
+/// Durée du flash rouge quand le héros est blessé.
+const DUREE_BLESSURE: f32 = 0.3;
+/// Temps pendant lequel le choix d'élément reste affiché après un coup de molette.
+const DUREE_CHOIX_ELEMENT: f32 = 1.6;
 
 /// Numéro d'un héros dans la planche de sprites (Matteo, le 4e, est un PNJ).
 fn numero_planche(personnage: Personnage) -> usize {
@@ -82,7 +94,7 @@ impl Ambiance {
     }
 }
 
-const AIDE: &str = "Bienvenue ! Z Q S D ou flèches pour bouger (garde la touche enfoncée). M : monter, N : descendre, A : carte, E : inventaire, Échap : menu.";
+const AIDE: &str = "Bienvenue ! Z Q S D ou flèches pour bouger (garde la touche enfoncée). Clic gauche : arme, clic droit : sortilège (vers la souris), molette : élément du sort. M : monter, N : descendre, A : carte, E : inventaire, Échap : menu.";
 
 /// Réglages de la fenêtre : titre et taille.
 pub fn configuration() -> Conf {
@@ -122,6 +134,15 @@ struct Particule {
     phase: f32,
 }
 
+/// Un chiffre de dégâts qui monte au-dessus d'une case, puis s'efface.
+struct Chiffre {
+    /// Case où il est apparu.
+    position: Position,
+    texte: String,
+    couleur: Color,
+    age: f32,
+}
+
 /// Tout ce que l'affichage retient d'une image à l'autre.
 struct Affichage {
     /// Position affichée du héros, en cases : elle glisse vers la vraie position.
@@ -148,6 +169,15 @@ struct Affichage {
     anciens_animaux: Vec<Position>,
     /// Temps écoulé depuis le dernier tour des mobs.
     depuis_mobs: f32,
+    /// Le dernier coup d'arme : son angle à l'écran (en radians) et son âge.
+    angle_coup: f32,
+    age_coup: f32,
+    /// Les chiffres de dégâts en train de monter.
+    chiffres: Vec<Chiffre>,
+    /// Temps depuis la dernière blessure du héros (pour le flash rouge).
+    age_blessure: f32,
+    /// Temps depuis le dernier changement d'élément (molette).
+    age_choix_element: f32,
 }
 
 impl Affichage {
@@ -179,12 +209,48 @@ impl Affichage {
             anciens_monstres: Vec::new(),
             anciens_animaux: Vec::new(),
             depuis_mobs: 0.0,
+            angle_coup: 0.0,
+            age_coup: DUREE_COUP,
+            chiffres: Vec::new(),
+            age_blessure: DUREE_BLESSURE,
+            age_choix_element: DUREE_CHOIX_ELEMENT,
         }
     }
 
     /// Ouvre un panneau, ou le referme s'il est déjà ouvert.
     fn basculer(&mut self, panneau: Panneau) {
         self.panneau = if self.panneau == panneau { Panneau::Aucun } else { panneau };
+    }
+
+    /// Montre un événement : les dégâts en chiffres flottants, le reste dans la boîte de dialogue.
+    fn montrer(&mut self, evenement: &Evenement, partie: &Partie) {
+        if let Evenement::Touche(_, perte, position) = evenement {
+            self.ajouter_chiffre(*position, format!("-{:.0}", perte), rgb(255, 230, 90));
+            return;
+        }
+        if let Evenement::HerosBlesse(_, perte) = evenement {
+            self.ajouter_chiffre(partie.heros.position, format!("-{:.0}", perte), rgb(255, 80, 70));
+            self.age_blessure = 0.0;
+            return;
+        }
+        if let Evenement::ElementChoisi = evenement {
+            self.age_choix_element = 0.0;
+            return;
+        }
+        if let Evenement::Vaincu(..) = evenement {
+            // un mob a quitté sa liste : les anciennes positions ne correspondent plus
+            self.anciens_monstres.clear();
+            self.anciens_animaux.clear();
+        }
+        let texte = texte_evenement(evenement, partie);
+        // On ne rouvre la boîte que pour un texte nouveau (ou ancien et refermé).
+        if !texte.is_empty() && (texte != self.message || self.age_message > 4.0) {
+            self.afficher_message(&texte);
+        }
+    }
+
+    fn ajouter_chiffre(&mut self, position: Position, texte: String, couleur: Color) {
+        self.chiffres.push(Chiffre { position, texte, couleur, age: 0.0 });
     }
 
     fn afficher_message(&mut self, texte: &str) {
@@ -206,6 +272,13 @@ impl Affichage {
         self.age_message += dt;
         self.age_biome += dt;
         self.lettres += dt * 45.0;
+        self.age_coup += dt;
+        self.age_blessure += dt;
+        self.age_choix_element += dt;
+        for chiffre in self.chiffres.iter_mut() {
+            chiffre.age += dt;
+        }
+        self.chiffres.retain(|chiffre| chiffre.age < DUREE_CHIFFRE);
 
         // Le héros glisse vers sa vraie case (plus vite à cheval).
         let cible = partie.heros.position;
@@ -371,6 +444,10 @@ async fn jouer_partie(personnage: Personnage, plans: &Plans, tuiles: &Tuiles, mi
                 affichage.anciens_animaux = partie.animaux.iter().map(|a| a.position).collect();
                 deplacer_mobs(&mut partie);
             }
+            // le combat avance : sorts en vol, attaques des ennemis, régénération
+            for evenement in avancer_combat(&mut partie, dt) {
+                affichage.montrer(&evenement, &partie);
+            }
         }
         // Matteo poursuivi avance d'une case à chaque fin de pas.
         if partie.poursuite().is_some() {
@@ -383,13 +460,7 @@ async fn jouer_partie(personnage: Personnage, plans: &Plans, tuiles: &Tuiles, mi
 
         if let Some(action) = lire_action(&mut affichage, &partie) {
             match partie.executer(action) {
-                Some(evenement) => {
-                    let texte = texte_evenement(&evenement, &partie);
-                    // On ne rouvre la boîte que pour un texte nouveau (ou ancien et refermé).
-                    if !texte.is_empty() && (texte != affichage.message || affichage.age_message > 4.0) {
-                        affichage.afficher_message(&texte);
-                    }
-                }
+                Some(evenement) => affichage.montrer(&evenement, &partie),
                 None => {
                     enregistrer(&partie, &mut affichage);
                     return true;
@@ -410,6 +481,7 @@ async fn jouer_partie(personnage: Personnage, plans: &Plans, tuiles: &Tuiles, mi
             // chez Dimitri : la pièce seule, au milieu du noir, sans météo
             let camera = camera_interieur(carte);
             dessiner_interieur(&partie, tuiles, camera, &affichage);
+            dessiner_combat(&partie, camera, &affichage);
         } else {
             let plan = match partie.lieu() {
                 Lieu::Monde => {
@@ -424,15 +496,25 @@ async fn jouer_partie(personnage: Personnage, plans: &Plans, tuiles: &Tuiles, mi
             let camera = camera(&affichage, carte);
             dessiner_sols(carte, plan, tuiles, camera, affichage.temps);
             dessiner_objets_et_personnages(&partie, plan, tuiles, camera, &affichage);
+            dessiner_combat(&partie, camera, &affichage);
             dessiner_meteo(&affichage);
         }
         draw_texture_ex(vignette, 0.0, 0.0, WHITE, taille(screen_width(), screen_height()));
+        dessiner_blessure(&affichage);
         dessiner_infos(&partie, tuiles, &affichage);
         dessiner_bandeau_biome(&affichage);
         match affichage.panneau {
             Panneau::Carte => dessiner_minicarte(minicarte, &partie, tuiles, &affichage),
-            Panneau::Inventaire => inventaire::dessiner(&partie, tuiles),
-            Panneau::Aucun => dessiner_dialogue(tuiles, &affichage),
+            Panneau::Inventaire => {
+                // le résultat du dernier clic, s'il est récent
+                let message = if affichage.age_message < 4.0 { affichage.message.as_str() } else { "" };
+                inventaire::dessiner(&partie, tuiles, message);
+            }
+            Panneau::Aucun => {
+                dessiner_dialogue(tuiles, &affichage);
+                dessiner_choix_element(&partie, &affichage);
+                dessiner_viseur();
+            }
         }
         next_frame().await;
     }
@@ -449,14 +531,40 @@ fn enregistrer(partie: &Partie, affichage: &mut Affichage) {
 /// mais seulement quand le héros a fini son pas précédent.
 fn lire_action(affichage: &mut Affichage, partie: &Partie) -> Option<Action> {
     // Carte ou inventaire ouvert : le héros attend, et Échap referme le panneau.
+    // Dans l'inventaire, un clic équipe, range ou fait boire.
     if affichage.panneau != Panneau::Aucun {
         if is_key_pressed(KeyCode::Escape) {
             affichage.panneau = Panneau::Aucun;
         }
+        if affichage.panneau == Panneau::Inventaire && is_mouse_button_pressed(MouseButton::Left) {
+            return inventaire::action_sous_la_souris(partie);
+        }
         return None;
+    }
+    // La molette fait défiler l'élément des sortilèges.
+    let (_, molette) = mouse_wheel();
+    if molette > 0.0 {
+        return Some(Action::ChangerElement(-1));
+    }
+    if molette < 0.0 {
+        return Some(Action::ChangerElement(1));
     }
     if is_key_pressed(KeyCode::Escape) {
         return Some(Action::Quitter);
+    }
+    // La souris attaque dès que le héros a rechargé (même en marchant).
+    let gauche = is_mouse_button_down(MouseButton::Left);
+    let droit = is_mouse_button_down(MouseButton::Right);
+    if (gauche || droit) && partie.recharge_heros <= 0.0 {
+        let visee = visee_souris(partie, affichage);
+        let angle = angle_vers_souris(partie, affichage);
+        affichage.regard = regard_selon(angle);
+        if gauche {
+            affichage.angle_coup = angle;
+            affichage.age_coup = 0.0;
+            return Some(Action::Frapper(visee));
+        }
+        return Some(Action::LancerSort(visee));
     }
     if affichage.attente > 0.0 || !affichage.arrive(partie) {
         return None;
@@ -511,6 +619,48 @@ fn camera_interieur(carte: &Carte) -> (f32, f32) {
     let x = coin.x as f32 + largeur as f32 / 2.0 - VUE_LARGEUR as f32 / 2.0;
     let y = coin.y as f32 + hauteur as f32 / 2.0 - VUE_HAUTEUR as f32 / 2.0 + 1.0;
     (x, y)
+}
+
+/// La caméra du lieu où est le héros (fixe chez Dimitri, qui suit le héros ailleurs).
+fn camera_du_lieu(partie: &Partie, affichage: &Affichage) -> (f32, f32) {
+    let carte = partie.carte_actuelle();
+    if partie.lieu() == Lieu::Monde && carte.est_interieur(partie.heros.position) {
+        camera_interieur(carte)
+    } else {
+        camera(affichage, carte)
+    }
+}
+
+/// Le point visé par la souris, traduit en cases pour la logique du combat.
+fn visee_souris(partie: &Partie, affichage: &Affichage) -> Visee {
+    let (mx, my) = mouse_position();
+    let camera = camera_du_lieu(partie, affichage);
+    Visee { x: camera.0 + mx / TAILLE_CASE, y: camera.1 + my / TAILLE_CASE }
+}
+
+/// Le centre du corps du héros à l'écran, en pixels (un peu au-dessus de ses pieds).
+fn centre_du_heros(partie: &Partie, affichage: &Affichage) -> (f32, f32) {
+    let (px, py) = a_l_ecran(affichage.x, affichage.y, camera_du_lieu(partie, affichage));
+    (px + TAILLE_CASE / 2.0, py + TAILLE_CASE / 2.0 - 3.0 * ECHELLE)
+}
+
+/// Angle (en radians) du héros vers la souris, à l'écran.
+fn angle_vers_souris(partie: &Partie, affichage: &Affichage) -> f32 {
+    let (mx, my) = mouse_position();
+    let (cx, cy) = centre_du_heros(partie, affichage);
+    (my - cy).atan2(mx - cx)
+}
+
+/// Le côté vers lequel le héros se tourne pour viser dans cette direction.
+fn regard_selon(angle: f32) -> Regard {
+    let (dx, dy) = (angle.cos(), angle.sin());
+    if dx.abs() > dy.abs() {
+        if dx > 0.0 { Regard::Droite } else { Regard::Gauche }
+    } else if dy > 0.0 {
+        Regard::Bas
+    } else {
+        Regard::Haut
+    }
 }
 
 /// Position à l'écran (en pixels) du coin haut gauche d'une case.
@@ -1256,23 +1406,29 @@ fn dessiner_monstre(tuiles: &Tuiles, monstre: &Monstre, px: f32, py: f32, pas: u
         }
         TypeMonstre::Maelys => {
             let image = &tuiles.maelys[((temps * 2.0) as usize) % 2];
-            dessiner_boss_de_tour(image, "Maëlys", Color::new(0.08, 0.2, 0.1, 0.85), px, py);
+            dessiner_boss_de_tour(image, "Maëlys", Color::new(0.08, 0.2, 0.1, 0.85), px, py, &monstre.competences);
             36.0
         }
         TypeMonstre::Pimprenelle => {
             let image = &tuiles.pimprenelle[((temps * 2.0) as usize) % 2];
-            dessiner_boss_de_tour(image, "Pimprenelle", Color::new(0.08, 0.12, 0.3, 0.85), px, py);
+            dessiner_boss_de_tour(image, "Pimprenelle", Color::new(0.08, 0.12, 0.3, 0.85), px, py, &monstre.competences);
             36.0
         }
     };
     let flotte = ((temps * 3.0).sin() * 1.5).round() * ECHELLE;
     let icone = &tuiles.elements[biome];
-    draw_texture_ex(icone, px + 16.0 * ECHELLE / 2.0 - 4.5 * ECHELLE + 9.0, py + TAILLE_CASE - hauteur * ECHELLE - 12.0 * ECHELLE / 2.0 + flotte, WHITE, taille(9.0 * 2.0, 9.0 * 2.0));
+    let haut_icone = py + TAILLE_CASE - hauteur * ECHELLE - 12.0 * ECHELLE / 2.0 + flotte;
+    draw_texture_ex(icone, px + 16.0 * ECHELLE / 2.0 - 4.5 * ECHELLE + 9.0, haut_icone, WHITE, taille(9.0 * 2.0, 9.0 * 2.0));
+    // les boss de tour ont leur barre au-dessus de leur nom (dans `dessiner_boss_de_tour`)
+    let est_boss = matches!(monstre.type_monstre, TypeMonstre::Maelys | TypeMonstre::Pimprenelle);
+    if !est_boss && est_blesse(&monstre.competences) {
+        barre_de_vie(px + TAILLE_CASE / 2.0, haut_icone - 8.0, 40.0, &monstre.competences);
+    }
 }
 
 
 /// Un boss de tour (Maëlys, Pimprenelle) : son image, et son nom au-dessus de l'icône de son élément.
-fn dessiner_boss_de_tour(image: &Texture2D, nom: &str, fond: Color, px: f32, py: f32) {
+fn dessiner_boss_de_tour(image: &Texture2D, nom: &str, fond: Color, px: f32, py: f32, competences: &Competences) {
     ombre(px, py, 16.0);
     poser(image, px, py, -2.0, false);
     let haut = py + TAILLE_CASE - image.height() * ECHELLE;
@@ -1280,6 +1436,8 @@ fn dessiner_boss_de_tour(image: &Texture2D, nom: &str, fond: Color, px: f32, py:
     let x = px + TAILLE_CASE / 2.0 - l / 2.0;
     rectangle_arrondi(x - 8.0, haut - 52.0, l + 16.0, 24.0, 8.0, fond);
     draw_text(nom, x, haut - 34.0, 20.0, rgb(240, 236, 220));
+    // un boss montre toujours sa vie, sous son nom
+    barre_de_vie(px + TAILLE_CASE / 2.0, haut - 24.0, (l + 16.0).max(60.0), competences);
 }
 
 /// Deuxième passage, rangée par rangée du haut vers le bas : ce qui est plus bas
@@ -1319,6 +1477,7 @@ fn dessiner_objets_et_personnages(partie: &Partie, plan: &Plan, tuiles: &Tuiles,
                 // au sommet de l'arène, dans la lueur de la lave
                 draw_circle(px + TAILLE_CASE / 2.0, py + TAILLE_CASE / 2.0, 60.0, Color::new(1.0, 0.35, 0.1, 0.12 + 0.06 * (affichage.temps * 2.0).sin()));
                 dessiner_brieuc(tuiles, px, py, affichage.temps);
+                barre_de_vie(px + TAILLE_CASE / 2.0, py - 2.6 * TAILLE_CASE, 110.0, &partie.boss.competences);
             } else if let Some(index) = partie.monstre_en(position) {
                 let (dx, dy) = glissade(affichage.anciens_monstres.get(index), position, affichage.depuis_mobs);
                 dessiner_monstre(tuiles, &partie.monstres[index], px + dx, py + dy, pas, affichage.temps);
@@ -1330,7 +1489,15 @@ fn dessiner_objets_et_personnages(partie: &Partie, plan: &Plan, tuiles: &Tuiles,
                     Some(avant) if avant.x != position.x => Some(position.x > avant.x),
                     _ => None,
                 };
-                dessiner_animal(carte, tuiles, &partie.animaux[index].espece, position, px + dx, py + dy, affichage.temps, vers_la_droite);
+                let animal = &partie.animaux[index];
+                dessiner_animal(carte, tuiles, &animal.espece, position, px + dx, py + dy, affichage.temps, vers_la_droite);
+                // seuls les animaux agressifs ont des PV à montrer
+                if let Some(competences) = &animal.competences {
+                    if est_blesse(competences) {
+                        let haut = py + dy + TAILLE_CASE - image_animal(tuiles, &animal.espece)[0].height() * ECHELLE;
+                        barre_de_vie(px + dx + TAILLE_CASE / 2.0, haut - 10.0, 40.0, competences);
+                    }
+                }
             }
         }
         if let Some(poursuite) = partie.poursuite() {
@@ -2282,14 +2449,14 @@ fn dessiner_infos(partie: &Partie, tuiles: &Tuiles, affichage: &Affichage) {
     texte_ombre(&heros.nom, 102.0, 38.0, 30.0, WHITE);
     let l = measure_text(&heros.nom, None, 30, 1.0).width;
     texte_ombre(titre, 110.0 + l, 38.0, 20.0, rgb(232, 190, 80));
-    jauge(102.0, 48.0, 250.0, heros.competences.pv / heros.pv_max, rgb(220, 64, 64));
-    let pv = format!("{:.0} / {:.0}", heros.competences.pv, heros.pv_max);
+    jauge(102.0, 48.0, 250.0, heros.competences.pv / heros.competences.pv_max, rgb(220, 64, 64));
+    let pv = format!("{:.0} / {:.0}", heros.competences.pv, heros.competences.pv_max);
     texte_ombre(&pv, 110.0, 59.0, 16.0, WHITE);
     jauge(102.0, 66.0, 250.0, heros.xp as f32 / heros.xp_max.max(1) as f32, rgb(240, 200, 70));
     texte_ombre(lieu, 102.0, 98.0, 20.0, rgb(255, 232, 150));
     texte_ombre(&position, 102.0, 118.0, 18.0, rgb(200, 200, 210));
     if affichage.panneau == Panneau::Aucun {
-        let aide = "A : carte    E : inventaire";
+        let aide = "Clic G : arme    Clic D : sort    A : carte    E : inventaire";
         let l = measure_text(aide, None, 20, 1.0).width;
         texte_ombre(aide, screen_width() - l - 18.0, 30.0, 20.0, Color::new(1.0, 1.0, 1.0, 0.8));
     }
@@ -2349,13 +2516,24 @@ fn separer_nom(message: &str) -> (&str, &str) {
 
 /// La boîte de dialogue en bas de l'écran : portrait et nom de celui
 /// qui parle (Matteo a le sien), et le texte qui s'écrit lettre par lettre.
+/// Temps de lecture du message : il s'écrit lettre par lettre, puis reste 4 secondes.
+fn duree_lecture(affichage: &Affichage) -> f32 {
+    let (_, texte) = separer_nom(&affichage.message);
+    texte.chars().count() as f32 / 45.0 + 4.0
+}
+
+/// La boîte de dialogue est-elle à l'écran ?
+fn dialogue_ouvert(affichage: &Affichage) -> bool {
+    !affichage.message.is_empty() && affichage.age_message <= duree_lecture(affichage)
+}
+
 fn dessiner_dialogue(tuiles: &Tuiles, affichage: &Affichage) {
     let (nom, texte) = separer_nom(&affichage.message);
-    let total = texte.chars().count() as f32;
-    let duree_lecture = total / 45.0 + 4.0;
-    if affichage.message.is_empty() || affichage.age_message > duree_lecture {
+    let duree_lecture = duree_lecture(affichage);
+    if !dialogue_ouvert(affichage) {
         return;
     }
+    let total = texte.chars().count() as f32;
     let opacite = ((duree_lecture - affichage.age_message) / 0.4).min(1.0);
     let marge = 18.0;
     let hauteur = 136.0;
@@ -2506,4 +2684,247 @@ fn dessiner_minicarte(minicarte: &Texture2D, partie: &Partie, tuiles: &Tuiles, a
     let aide = "A ou Échap pour fermer";
     let l = measure_text(aide, None, 22, 1.0).width;
     texte_ombre(aide, (screen_width() - l) / 2.0, y + hauteur + 46.0, 22.0, Color::new(1.0, 1.0, 1.0, 0.8));
+}
+
+// ================================================================== combat
+
+/// Tout ce qui bouge pendant un combat, par-dessus la scène :
+/// le coup d'arme du héros, les sortilèges en vol et les chiffres de dégâts.
+fn dessiner_combat(partie: &Partie, camera: (f32, f32), affichage: &Affichage) {
+    if affichage.age_coup < DUREE_COUP {
+        let (cx, cy) = centre_du_heros(partie, affichage);
+        let t = affichage.age_coup / DUREE_COUP;
+        dessiner_arme(partie.heros.inventaire.arme.as_ref(), cx, cy, affichage.angle_coup, t);
+    }
+    for sort in &partie.sorts {
+        let (px, py) = a_l_ecran(sort.x, sort.y, camera);
+        // le sort vole à hauteur du corps, pas au ras du sol
+        dessiner_sort(&sort.element, px, py - 3.0 * ECHELLE, sort.dx, sort.dy, affichage.temps);
+    }
+    for chiffre in &affichage.chiffres {
+        let (px, py) = a_l_ecran(chiffre.position.x as f32, chiffre.position.y as f32, camera);
+        let t = chiffre.age / DUREE_CHIFFRE;
+        let l = measure_text(&chiffre.texte, None, 26, 1.0).width;
+        let mut couleur = chiffre.couleur;
+        couleur.a = 1.0 - t * t;
+        texte_ombre(&chiffre.texte, px + (TAILLE_CASE - l) / 2.0, py - t * TAILLE_CASE * 0.8, 26.0, couleur);
+    }
+}
+
+/// Le coup d'arme, vu de dessus, à l'instant `t` (de 0 à 1) de son animation.
+/// L'épée et la hache balaient un arc devant le héros, la lance pique droit devant,
+/// et sans arme le héros donne un coup de poing.
+fn dessiner_arme(arme: Option<&Arme>, cx: f32, cy: f32, angle: f32, t: f32) {
+    let e = ECHELLE;
+    // un point à `distance` pixels du héros, dans la direction `a`
+    let point = |a: f32, distance: f32| (cx + a.cos() * distance, cy + a.sin() * distance);
+    let bois = rgb(120, 78, 40);
+    let acier = rgb(214, 222, 232);
+    let reflet = Color::new(1.0, 1.0, 1.0, 0.8);
+
+    match arme {
+        Some(Arme::Epee) | Some(Arme::Hache) => {
+            let hache = matches!(arme, Some(Arme::Hache));
+            // la hache balaie plus large, l'épée va un peu plus loin
+            let (ouverture, longueur) = if hache { (2.4, 20.0 * e) } else { (2.0, 22.0 * e) };
+            // l'arc va de -ouverture/2 à +ouverture/2 autour de la direction visée
+            let depart = angle - ouverture / 2.0;
+            let a = depart + ouverture * (1.0 - (1.0 - t) * (1.0 - t));
+            // la traînée blanche du balayage
+            let morceaux = 8;
+            for k in 0..morceaux {
+                let a1 = depart + (a - depart) * k as f32 / morceaux as f32;
+                let a2 = depart + (a - depart) * (k + 1) as f32 / morceaux as f32;
+                let (x1, y1) = point(a1, longueur);
+                let (x2, y2) = point(a2, longueur);
+                let (x3, y3) = point(a2, 8.0 * e);
+                let alpha = 0.35 * (k + 1) as f32 / morceaux as f32 * (1.0 - t);
+                draw_triangle(vec2(x1, y1), vec2(x2, y2), vec2(x3, y3), Color::new(1.0, 1.0, 1.0, alpha));
+            }
+            let (mx, my) = point(a, 3.0 * e);
+            let (gx, gy) = point(a, 7.0 * e);
+            let (bx, by) = point(a, longueur);
+            if hache {
+                // long manche, et le fer en demi-lune au bout
+                draw_line(mx, my, bx, by, 2.5 * e, bois);
+                let (hx, hy) = point(a, longueur - 4.0 * e);
+                let (nx, ny) = ((a + 1.57).cos() * 6.0 * e, (a + 1.57).sin() * 6.0 * e);
+                let (fx, fy) = point(a, longueur + 3.0 * e);
+                draw_triangle(vec2(hx + nx, hy + ny), vec2(hx - nx * 0.3, hy - ny * 0.3), vec2(fx + nx * 0.6, fy + ny * 0.6), acier);
+                draw_line(hx + nx, hy + ny, fx + nx * 0.6, fy + ny * 0.6, e, reflet);
+            } else {
+                // poignée, garde dorée, puis la lame
+                draw_line(mx, my, gx, gy, 2.0 * e, bois);
+                let (nx, ny) = ((a + 1.57).cos() * 3.5 * e, (a + 1.57).sin() * 3.5 * e);
+                draw_line(gx - nx, gy - ny, gx + nx, gy + ny, 2.0 * e, rgb(232, 190, 80));
+                draw_line(gx, gy, bx, by, 2.5 * e, acier);
+                draw_line(gx, gy, bx, by, 0.8 * e, reflet);
+            }
+        }
+        Some(Arme::Lance) => {
+            // elle part en avant puis revient (portée : 3 cases)
+            let allonge = (t * std::f32::consts::PI).sin();
+            let pointe = 14.0 * e + allonge * 28.0 * e;
+            let (ax, ay) = point(angle, pointe - 30.0 * e);
+            let (px, py) = point(angle, pointe);
+            draw_line(ax, ay, px, py, 1.8 * e, bois);
+            let (nx, ny) = ((angle + 1.57).cos() * 3.0 * e, (angle + 1.57).sin() * 3.0 * e);
+            let (bx, by) = point(angle, pointe - 2.0 * e);
+            let (tx, ty) = point(angle, pointe + 7.0 * e);
+            draw_triangle(vec2(bx + nx, by + ny), vec2(bx - nx, by - ny), vec2(tx, ty), acier);
+            draw_line(bx, by, tx, ty, 0.8 * e, reflet);
+            // un trait de vitesse quand elle est tout au bout
+            if allonge > 0.7 {
+                let (sx, sy) = point(angle, pointe - 20.0 * e);
+                draw_line(sx + nx * 2.0, sy + ny * 2.0, px + nx * 2.0, py + ny * 2.0, e * 0.6, Color::new(1.0, 1.0, 1.0, 0.4));
+            }
+        }
+        None => {
+            // un coup de poing : le poing part et revient
+            let allonge = (t * std::f32::consts::PI).sin();
+            let (fx, fy) = point(angle, 6.0 * e + allonge * 10.0 * e);
+            draw_circle(fx, fy, 3.2 * e, rgb(60, 36, 30));
+            draw_circle(fx, fy, 2.5 * e, rgb(240, 196, 160));
+            if allonge > 0.8 {
+                draw_circle_lines(fx, fy, 5.5 * e, e * 0.7, Color::new(1.0, 1.0, 1.0, 0.6));
+            }
+        }
+    }
+}
+
+/// Couleurs d'un sortilège selon son élément : le cœur et le halo.
+fn couleurs_element(element: &Element) -> (Color, Color) {
+    match element {
+        Element::Feu => (rgb(255, 210, 80), rgb(240, 80, 30)),
+        Element::Eau => (rgb(190, 235, 255), rgb(40, 120, 230)),
+        Element::Terre => (rgb(214, 230, 120), rgb(110, 150, 50)),
+        Element::Glace => (rgb(240, 252, 255), rgb(120, 210, 240)),
+    }
+}
+
+/// Un sortilège en vol : une boule qui pulse, avec sa traînée derrière elle.
+fn dessiner_sort(element: &Element, px: f32, py: f32, dx: f32, dy: f32, temps: f32) {
+    let e = ECHELLE;
+    let (coeur, halo) = couleurs_element(element);
+    let pulse = 1.0 + 0.15 * (temps * 25.0).sin();
+    // la traînée : des boules de plus en plus petites et transparentes derrière
+    for k in (1..=6).rev() {
+        let recul = k as f32 * 3.0 * e;
+        let alpha = 0.5 * (1.0 - k as f32 / 7.0);
+        let rayon = (4.0 - k as f32 * 0.5).max(1.0) * e;
+        draw_circle(px - dx * recul, py - dy * recul, rayon, Color::new(halo.r, halo.g, halo.b, alpha));
+    }
+    draw_circle(px, py, 7.0 * e * pulse, Color::new(halo.r, halo.g, halo.b, 0.25));
+    draw_circle(px, py, 4.0 * e * pulse, halo);
+    draw_circle(px, py, 2.5 * e, coeur);
+    draw_circle(px - 0.8 * e, py - 0.8 * e, e, WHITE);
+    // une petite touche propre à chaque élément
+    match element {
+        Element::Feu => {
+            // des flammèches qui s'échappent vers l'arrière
+            let f = (temps * 30.0).sin() * 2.0 * e;
+            draw_circle(px - dx * 5.0 * e + dy * f, py - dy * 5.0 * e - dx * f, 1.5 * e, rgb(255, 160, 40));
+        }
+        Element::Glace => {
+            // un cristal qui tourne autour de la boule
+            let a = temps * 8.0;
+            let (sx, sy) = (px + a.cos() * 6.0 * e, py + a.sin() * 6.0 * e);
+            draw_triangle(vec2(sx, sy - 1.5 * e), vec2(sx - e, sy + e), vec2(sx + e, sy + e), coeur);
+        }
+        Element::Eau => {
+            draw_circle_lines(px, py, 5.5 * e * pulse, e * 0.6, Color::new(coeur.r, coeur.g, coeur.b, 0.6));
+        }
+        Element::Terre => {
+            let a = temps * 6.0;
+            draw_rectangle(px + a.cos() * 5.0 * e - e, py + a.sin() * 5.0 * e - e, 2.0 * e, 2.0 * e, rgb(120, 90, 50));
+        }
+    }
+}
+
+/// Un flash rouge sur les bords de l'écran quand le héros vient d'être blessé.
+fn dessiner_blessure(affichage: &Affichage) {
+    if affichage.age_blessure >= DUREE_BLESSURE {
+        return;
+    }
+    let alpha = 0.35 * (1.0 - affichage.age_blessure / DUREE_BLESSURE);
+    let rouge = Color::new(0.85, 0.05, 0.05, alpha);
+    let (l, h) = (screen_width(), screen_height());
+    let bord = 40.0;
+    draw_rectangle(0.0, 0.0, l, bord, rouge);
+    draw_rectangle(0.0, h - bord, l, bord, rouge);
+    draw_rectangle(0.0, bord, bord, h - 2.0 * bord, rouge);
+    draw_rectangle(l - bord, bord, bord, h - 2.0 * bord, rouge);
+}
+
+/// Le viseur, sous la souris.
+fn dessiner_viseur() {
+    let (mx, my) = mouse_position();
+    let blanc = Color::new(1.0, 1.0, 1.0, 0.85);
+    draw_circle_lines(mx, my, 10.0, 2.0, Color::new(0.0, 0.0, 0.0, 0.5));
+    draw_circle_lines(mx, my, 9.0, 2.0, blanc);
+    for (dx, dy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+        draw_line(mx + dx * 5.0, my + dy * 5.0, mx + dx * 13.0, my + dy * 13.0, 2.0, blanc);
+    }
+    draw_circle(mx, my, 1.5, blanc);
+}
+
+/// Le héros est-il blessé ? (On ne montre la barre de vie d'un mob qu'à partir de là.)
+fn est_blesse(competences: &Competences) -> bool {
+    competences.pv < competences.pv_max - 0.5
+}
+
+/// Une barre de vie centrée sur `cx` : verte, puis jaune, puis rouge quand la vie baisse.
+fn barre_de_vie(cx: f32, y: f32, largeur: f32, competences: &Competences) {
+    let part = (competences.pv / competences.pv_max.max(1.0)).clamp(0.0, 1.0);
+    let x = cx - largeur / 2.0;
+    let couleur = if part > 0.5 {
+        rgb(90, 200, 80)
+    } else if part > 0.25 {
+        rgb(235, 190, 50)
+    } else {
+        rgb(225, 60, 50)
+    };
+    draw_rectangle(x - 2.0, y - 2.0, largeur + 4.0, 9.0, Color::new(0.0, 0.0, 0.0, 0.7));
+    draw_rectangle(x, y, largeur, 5.0, rgb(70, 30, 30));
+    draw_rectangle(x, y, largeur * part, 5.0, couleur);
+    draw_rectangle(x, y, largeur * part, 1.5, Color::new(1.0, 1.0, 1.0, 0.35));
+}
+
+/// Après un coup de molette : les quatre éléments en bas de l'écran,
+/// celui des sortilèges en grand. Le tout s'efface au bout d'un moment.
+fn dessiner_choix_element(partie: &Partie, affichage: &Affichage) {
+    if affichage.age_choix_element >= DUREE_CHOIX_ELEMENT {
+        return;
+    }
+    let reste = DUREE_CHOIX_ELEMENT - affichage.age_choix_element;
+    let opacite = (reste / 0.4).min(1.0);
+    let ecart = 64.0;
+    let largeur = ecart * ELEMENTS.len() as f32 + 24.0;
+    let hauteur = 96.0;
+    let x = (screen_width() - largeur) / 2.0;
+    // au-dessus de la boîte de dialogue si elle est ouverte
+    let bas = if dialogue_ouvert(affichage) { screen_height() - 136.0 - 18.0 - 12.0 } else { screen_height() - 18.0 };
+    let y = bas - hauteur;
+    rectangle_arrondi(x, y, largeur, hauteur, 14.0, Color::new(0.06, 0.07, 0.12, 0.8 * opacite));
+
+    let choisi = numero_element(&partie.element_sort);
+    for (i, element) in ELEMENTS.iter().enumerate() {
+        let cx = x + 12.0 + ecart * (i as f32 + 0.5);
+        let cy = y + 38.0;
+        let (coeur, halo) = couleurs_element(element);
+        let avec = |c: Color, a: f32| Color::new(c.r, c.g, c.b, a * opacite);
+        if i == choisi {
+            let pulse = 1.0 + 0.08 * (affichage.temps * 8.0).sin();
+            draw_circle(cx, cy, 26.0 * pulse, avec(halo, 0.3));
+            draw_circle(cx, cy, 18.0, avec(halo, 1.0));
+            draw_circle(cx, cy, 11.0, avec(coeur, 1.0));
+            draw_circle_lines(cx, cy, 21.0, 2.0, avec(WHITE, 0.9));
+        } else {
+            draw_circle(cx, cy, 11.0, avec(halo, 0.55));
+            draw_circle(cx, cy, 6.0, avec(coeur, 0.55));
+        }
+    }
+    let nom = format!("Sort : {}", nom_element(&partie.element_sort));
+    let l = measure_text(&nom, None, 22, 1.0).width;
+    texte_ombre(&nom, (screen_width() - l) / 2.0, y + hauteur - 12.0, 22.0, Color::new(1.0, 1.0, 1.0, opacite));
 }

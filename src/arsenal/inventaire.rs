@@ -2,6 +2,12 @@
 
 use crate::arsenal::objets::{Arme, Armure, Emplacement, Objet};
 
+/// Une place de l'équipement porté : l'arme, ou une pièce d'armure.
+pub enum Equipement {
+    Arme,
+    Armure(Emplacement),
+}
+
 /// Nombre maximum d'objets dans le sac.
 pub const TAILLE_MAX_SAC: usize = 20;
 
@@ -85,6 +91,29 @@ impl Inventaire {
             Objet::Potion(_) => {}
         }
         Ok(())
+    }
+
+    /// Retire l'arme ou la pièce d'armure portée à cette place et la range dans le sac.
+    ///
+    /// Renvoie son nom, ou une erreur si la place est vide ou le sac plein.
+    pub fn retirer_equipement(&mut self, equipement: &Equipement) -> Result<String, String> {
+        if self.sac.len() >= TAILLE_MAX_SAC {
+            return Err("Le sac est plein".to_string());
+        }
+        let objet = match equipement {
+            Equipement::Arme => self.arme.take().map(Objet::Arme),
+            Equipement::Armure(Emplacement::Casque) => self.casque.take().map(Objet::Armure),
+            Equipement::Armure(Emplacement::Bustier) => self.bustier.take().map(Objet::Armure),
+            Equipement::Armure(Emplacement::Jambiere) => self.jambiere.take().map(Objet::Armure),
+        };
+        match objet {
+            Some(objet) => {
+                let nom = objet.nom();
+                self.sac.push(objet);
+                Ok(nom)
+            }
+            None => Err("Rien n'est porté à cette place".to_string()),
+        }
     }
 
     /// Retire du sac l'objet utilisable (potion) à la position `index` et le renvoie.

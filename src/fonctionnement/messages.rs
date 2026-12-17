@@ -71,6 +71,20 @@ pub fn texte_evenement(evenement: &Evenement, partie: &Partie) -> String {
                 String::from("Tu es déjà à pied.")
             }
         }
+        Evenement::PasPret | Evenement::SortLance | Evenement::CoupDansLeVide => String::new(),
+        Evenement::Touche(nom, perte, _) => format!("Touché ! {} perd {:.0} PV.", nom, perte),
+        Evenement::AnimalPassif(nom) => format!("{} n'a rien fait de mal : il ne prend aucun dégât.", nom),
+        Evenement::Vaincu(nom, xp, niveaux) => match niveaux {
+            0 => format!("{} est vaincu ! +{} xp.", nom, xp),
+            _ => format!("{} est vaincu ! +{} xp. Niveau {} !", nom, xp, partie.heros.niveau),
+        },
+        Evenement::HerosBlesse(nom, perte) => format!("{} te frappe : -{:.0} PV.", nom, perte),
+        Evenement::ElementChoisi => String::new(), // l'affichage montre les éléments à part
+        Evenement::ObjetEquipe(nom) => format!("Tu t'équipes : {}.", nom),
+        Evenement::ObjetRetire(nom) => format!("{} retourne dans ton sac.", nom),
+        Evenement::PotionBue(nom) => format!("Tu bois : {}.", nom),
+        Evenement::InventaireImpossible(raison) => format!("{}.", raison),
+        Evenement::HerosMort => format!("Tu t'effondres... et te réveilles à {}.", partie.personnage.lieu_de_depart()),
     }
 }
 

@@ -6,6 +6,8 @@ use crate::arsenal::elements::Element;
 pub struct Competences {
     /// Points de vie.
     pub pv: f32,
+    /// PV maximum : un soin ou la régénération ne peuvent pas dépasser cette valeur.
+    pub pv_max: f32,
     /// Force d'attaque (50 à 200).
     pub force: u32,
     /// Portée d'attaque, en cases (1 à 5).

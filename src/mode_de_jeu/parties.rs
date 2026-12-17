@@ -1,6 +1,9 @@
 //! Une partie : la carte, le héros choisi, et tout ce qui vit sur la carte.
 
 use crate::arsenal::elements::Element;
+use crate::arsenal::objets::{Arme, Armure, Emplacement, Objet, Potion, TypeArmure};
+use crate::mode_de_jeu::combat::{changer_element, frapper, lancer_sort, Sort};
+use crate::mode_de_jeu::equipement::{retirer_equipement, utiliser_objet};
 use crate::mode_de_jeu::deplacement::{descendre, deplacer, monter, Action, Evenement, Position};
 use crate::monde::biomes::Biome;
 use crate::monde::carte::{Carte, Case, HAUTEUR, LARGEUR};
@@ -115,6 +118,25 @@ impl Poursuite {
     }
 }
 
+/// Ce que le héros a dans son sac au début : les trois armes, une armure d'écuyer
+/// et quelques potions.
+fn sac_de_depart() -> Vec<Objet> {
+    let ecuyer = |emplacement| Objet::Armure(Armure { type_armure: TypeArmure::Ecuyer, emplacement });
+    vec![
+        Objet::Arme(Arme::Epee),
+        Objet::Arme(Arme::Hache),
+        Objet::Arme(Arme::Lance),
+        ecuyer(Emplacement::Casque),
+        ecuyer(Emplacement::Bustier),
+        ecuyer(Emplacement::Jambiere),
+        Objet::Potion(Potion::Soin),
+        Objet::Potion(Potion::Soin),
+        Objet::Potion(Potion::Force),
+        Objet::Potion(Potion::Defense),
+        Objet::Potion(Potion::Vitesse),
+    ]
+}
+
 /// Où se trouve le héros : dans le monde, ou dans une tour de boss.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Lieu {
@@ -159,6 +181,12 @@ pub struct Partie {
     pub pnjs: Vec<Pnj>,
     /// Brieuc Plantadinho, le boss final, dans la citadelle de l'ESEO.
     pub boss: Boss,
+    /// Les sortilèges du héros en train de voler.
+    pub sorts: Vec<Sort>,
+    /// Secondes avant que le héros puisse attaquer de nouveau.
+    pub recharge_heros: f32,
+    /// L'élément de ses sortilèges, choisi à la molette.
+    pub element_sort: Element,
     /// Le lieu où est le héros.
     lieu: Lieu,
     /// La salle des tours de boss (la même pour les deux tours).
@@ -184,7 +212,10 @@ impl Partie {
     /// puis des monstres et des animaux dans chaque biome.
     pub fn new(personnage: Personnage) -> Partie {
         let carte = Carte::new();
-        let heros = Heros::new(personnage.nom(), Element::Feu, personnage.depart(&carte));
+        let mut heros = Heros::new(personnage.nom(), Element::Feu, personnage.depart(&carte));
+        let element_sort = heros.competences.element;
+        // l'équipement de départ, à choisir dans l'inventaire (touche E)
+        heros.inventaire.sac = sac_de_depart();
 
         let animaux = vec![
             Animal::new(Espece::Cheval, Position { x: 68, y: 111 }),
@@ -220,6 +251,9 @@ impl Partie {
             animaux,
             pnjs,
             boss,
+            sorts: Vec::new(),
+            recharge_heros: 0.0,
+            element_sort,
             lieu: Lieu::Monde,
             salle: Carte::depuis_plan(SALLE_DU_BOSS),
             ailleurs: Vec::new(),
@@ -244,6 +278,11 @@ impl Partie {
             Action::Bouger(direction) => Some(deplacer(self, direction)),
             Action::Monter => Some(monter(self)),
             Action::Descendre => Some(descendre(self)),
+            Action::Frapper(visee) => Some(frapper(self, visee)),
+            Action::LancerSort(visee) => Some(lancer_sort(self, visee)),
+            Action::ChangerElement(sens) => Some(changer_element(self, sens)),
+            Action::UtiliserObjet(index) => Some(utiliser_objet(self, index)),
+            Action::Retirer(equipement) => Some(retirer_equipement(self, &equipement)),
             Action::Quitter => None,
         }
     }
@@ -324,9 +363,9 @@ impl Partie {
         }
     }
 
-    /// Le boss qui se trouve à cette position, s'il y en a un.
+    /// Le boss qui se trouve à cette position, s'il y en a un (et s'il n'est pas vaincu).
     pub fn boss_en(&self, position: Position) -> Option<&Boss> {
-        if self.lieu == Lieu::Monde && self.boss.position == position {
+        if self.lieu == Lieu::Monde && self.boss.position == position && self.boss.competences.pv > 0.0 {
             Some(&self.boss)
         } else {
             None
@@ -376,6 +415,7 @@ impl Partie {
         std::mem::swap(&mut self.animaux, &mut self.ailleurs[arrivee].animaux);
         std::mem::swap(&mut self.pnjs, &mut self.ailleurs[arrivee].pnjs);
         self.lieu = lieu;
+        self.sorts.clear(); // les sorts en vol restent dans l'ancien lieu
     }
 
     /// Enlève le Matteo « surprise » (et sa course), s'il est là.

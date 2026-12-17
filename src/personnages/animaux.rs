@@ -115,6 +115,7 @@ impl Espece {
         };
         Some(Competences {
             pv,
+            pv_max: pv,
             force,
             portee: 1,
             regeneration: 1,
@@ -131,6 +132,8 @@ pub struct Animal {
     pub position: Position,
     /// Statistiques de combat : "None" pour un animal passif.
     pub competences: Option<Competences>,
+    /// Secondes avant sa prochaine attaque (voir `combat.rs`).
+    pub recharge: f32,
 }
 
 impl Animal {
@@ -141,6 +144,7 @@ impl Animal {
             espece,
             position,
             competences,
+            recharge: 0.0,
         }
     }
 

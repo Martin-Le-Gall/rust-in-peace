@@ -13,7 +13,6 @@ pub struct Attaque {
 }
 
 /// Un boss : un seul exemplaire dans tout le jeu.
-#[allow(dead_code)] // nom, stats et xp serviront au combat (combat.rs n'est pas encore écrit)
 pub struct Boss {
     pub nom: String,
     pub position: Position,
@@ -25,6 +24,8 @@ pub struct Boss {
     pub repliques: Vec<String>,
     /// Index de la prochaine réplique.
     prochaine_replique: usize,
+    /// Secondes avant sa prochaine attaque (voir `combat.rs`).
+    pub recharge: f32,
 }
 
 impl Boss {
@@ -41,6 +42,7 @@ impl Boss {
             position,
             competences: Competences {
                 pv: 600.0,
+                pv_max: 600.0,
                 force: 160,
                 portee: 3,
                 regeneration: 5,
@@ -56,6 +58,7 @@ impl Boss {
             // « Nom : message » : la boîte de dialogue affiche son nom à part
             repliques: repliques.iter().map(|r| format!("Brieuc Plantadinho : {}", r)).collect(),
             prochaine_replique: 0,
+            recharge: 0.0,
         }
     }
 

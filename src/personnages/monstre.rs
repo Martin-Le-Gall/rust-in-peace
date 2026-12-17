@@ -55,6 +55,8 @@ pub struct Monstre {
     pub position: Position,
     pub competences: Competences,
     pub xp: u32,
+    /// Secondes avant sa prochaine attaque (voir `combat.rs`).
+    pub recharge: f32,
 }
 
 impl Monstre {
@@ -63,23 +65,25 @@ impl Monstre {
     /// Il prend l'élément du biome. Ses PV, sa force, sa défense et son xp
     /// sont multipliés par le multiplicateur du biome.
     pub fn new(type_monstre: TypeMonstre, biome: Biome, position: Position) -> Self {
-        // Stats en Forêt : (pv, force, portée, régénération, défense, vitesse d'attaque)
-        let (pv, force, portee, regeneration, defense, vitesse_attaque) = match type_monstre {
-            TypeMonstre::Gobelin => (60.0, 50, 1, 1, 5, 120),
-            TypeMonstre::Squelette => (70.0, 60, 1, 0, 10, 90),
-            TypeMonstre::Sorciere => (60.0, 70, 4, 2, 5, 70),
-            TypeMonstre::Geant => (200.0, 95, 2, 2, 20, 50),
-            TypeMonstre::Dragon => (300.0, 110, 3, 5, 28, 70),
-            TypeMonstre::Mathis => (150.0, 5, 2, 0, 10, 60),
+        // Stats en Forêt : (pv, pv_max, force, portée, régénération, défense, vitesse d'attaque)
+        let (pv, pv_max, force, portee, regeneration, defense, vitesse_attaque) = match type_monstre
+        {
+            TypeMonstre::Gobelin => (60.0, 60.0, 50, 1, 1, 5, 120),
+            TypeMonstre::Squelette => (70.0, 70.0, 60, 1, 0, 10, 90),
+            TypeMonstre::Sorciere => (60.0, 60.0, 70, 4, 2, 5, 70),
+            TypeMonstre::Geant => (200.0, 200.0, 95, 2, 2, 20, 50),
+            TypeMonstre::Dragon => (300.0, 300.0, 110, 3, 5, 28, 70),
+            TypeMonstre::Mathis => (150.0, 150.0, 5, 2, 0, 10, 60),
             // elle frappe de loin avec son orbe de ronces
-            TypeMonstre::Maelys => (260.0, 80, 4, 3, 15, 85),
+            TypeMonstre::Maelys => (260.0, 260.0, 80, 4, 3, 15, 85),
             // plus résistante, et la montagne la rend encore plus forte
-            TypeMonstre::Pimprenelle => (320.0, 100, 3, 4, 22, 75),
+            TypeMonstre::Pimprenelle => (320.0, 320.0, 100, 3, 4, 22, 75),
         };
 
         let m = biome.multiplicateur();
         let competences = Competences {
             pv: pv * m,
+            pv_max: pv_max * m,
             force: ((force as f32 * m) as u32).min(200),
             portee,
             regeneration,
@@ -95,6 +99,7 @@ impl Monstre {
             position,
             competences,
             xp,
+            recharge: 0.0,
         }
     }
 }

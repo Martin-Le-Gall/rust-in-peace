@@ -31,6 +31,7 @@ pub enum Potion {
 }
 
 /// Compétence modifiée temporairement par une potion ou un état.
+#[derive(Clone, Copy, PartialEq)]
 pub enum Caracteristique {
     Force,
     Defense,

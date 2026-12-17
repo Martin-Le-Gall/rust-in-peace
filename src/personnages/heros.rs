@@ -3,6 +3,7 @@
 use crate::arsenal::competences::Competences;
 use crate::arsenal::elements::Element;
 use crate::arsenal::inventaire::Inventaire;
+use crate::arsenal::objets::Caracteristique;
 use crate::mode_de_jeu::deplacement::Position;
 use crate::personnages::animaux::Animal;
 use crate::personnages::monstre::Monstre;
@@ -17,6 +18,14 @@ pub enum Monture {
     Mathis(Monstre),
 }
 
+/// Un bonus de potion, pour un temps limité.
+pub struct Bonus {
+    pub caracteristique: Caracteristique,
+    pub valeur: u32,
+    /// Secondes restantes.
+    pub reste: f32,
+}
+
 /// Le personnage du joueur.
 pub struct Heros {
     pub nom: String,
@@ -26,11 +35,11 @@ pub struct Heros {
     pub xp: u32,
     /// Xp à atteindre pour passer au niveau suivant.
     pub xp_max: u32,
-    /// PV maximum : un soin ne peut pas dépasser cette valeur.
-    pub pv_max: f32,
     /// Stats de base, sans les bonus de l'équipement.
     pub competences: Competences,
     pub inventaire: Inventaire,
+    /// Bonus des potions bues, encore actifs.
+    pub bonus: Vec<Bonus>,
     /// Monture du héros : `None` s'il est à pied.
     pub monture: Option<Monture>,
 }
@@ -44,17 +53,18 @@ impl Heros {
             niveau: 1,
             xp: 0,
             xp_max: XP_MAX_DEPART,
-            pv_max: 100.0,
             competences: Competences {
                 pv: 100.0,
+                pv_max: 100.0,
                 force: 50,
-                portee: 1,
+                portee: 4, // portée des sortilèges
                 regeneration: 1,
                 defense: 5,
                 vitesse_attaque: 50,
                 element,
             },
             inventaire: Inventaire::new(),
+            bonus: Vec::new(),
             monture: None,
         }
     }
@@ -78,8 +88,8 @@ impl Heros {
     fn monter_niveau(&mut self) {
         self.niveau += 1;
         self.xp_max = self.xp_max * 3 / 2;
-        self.pv_max += 20.0;
-        self.competences.pv = self.pv_max;
+        self.competences.pv_max += 20.0;
+        self.competences.pv = self.competences.pv_max;
         self.competences.force = (self.competences.force + 10).min(200);
         self.competences.defense = (self.competences.defense + 2).min(50);
         self.competences.vitesse_attaque = (self.competences.vitesse_attaque + 5).min(200);
@@ -88,15 +98,46 @@ impl Heros {
 
     /// Rend des PV au héros, sans dépasser ses PV maximum.
     pub fn soigner(&mut self, pv: f32) {
-        self.competences.pv = (self.competences.pv + pv).min(self.pv_max);
+        self.competences.pv = (self.competences.pv + pv).min(self.competences.pv_max);
     }
 
-    /// Force avec le bonus de l'arme équipée.
-    pub fn force_totale(&self) -> u32 {
-        match &self.inventaire.arme {
-            Some(arme) => self.competences.force + arme.bonus_force(),
-            None => self.competences.force,
+    /// Total des bonus de potion actifs pour cette caractéristique.
+    pub fn bonus_de(&self, caracteristique: Caracteristique) -> u32 {
+        let mut total = 0;
+        for bonus in &self.bonus {
+            if bonus.caracteristique == caracteristique {
+                total += bonus.valeur;
+            }
         }
+        total
+    }
+
+    /// Ajoute le bonus d'une potion (il remplace celui d'une potion du même genre).
+    pub fn ajouter_bonus(&mut self, caracteristique: Caracteristique, valeur: u32, duree: f32) {
+        self.bonus.retain(|bonus| bonus.caracteristique != caracteristique);
+        self.bonus.push(Bonus { caracteristique, valeur, reste: duree });
+    }
+
+    /// Fait passer le temps sur les bonus : ceux qui sont finis disparaissent.
+    pub fn avancer_bonus(&mut self, dt: f32) {
+        for bonus in self.bonus.iter_mut() {
+            bonus.reste -= dt;
+        }
+        self.bonus.retain(|bonus| bonus.reste > 0.0);
+    }
+
+    /// Force des sortilèges : la force de base et les potions (l'arme ne compte pas).
+    pub fn force_des_sorts(&self) -> u32 {
+        self.competences.force + self.bonus_de(Caracteristique::Force)
+    }
+
+    /// Force avec le bonus de l'arme équipée et des potions.
+    pub fn force_totale(&self) -> u32 {
+        let arme = match &self.inventaire.arme {
+            Some(arme) => arme.bonus_force(),
+            None => 0,
+        };
+        self.force_des_sorts() + arme
     }
 
     /// Portée avec le bonus de l'arme équipée.
@@ -107,17 +148,18 @@ impl Heros {
         }
     }
 
-    /// Vitesse d'attaque avec le bonus (ou le malus) de l'arme équipée.
+    /// Vitesse d'attaque avec le bonus (ou le malus) de l'arme équipée et des potions.
     pub fn vitesse_attaque_totale(&self) -> u32 {
+        let base = self.competences.vitesse_attaque + self.bonus_de(Caracteristique::Vitesse);
         match &self.inventaire.arme {
-            Some(arme) => (self.competences.vitesse_attaque as i32 + arme.bonus_vitesse()).max(0) as u32,
-            None => self.competences.vitesse_attaque,
+            Some(arme) => (base as i32 + arme.bonus_vitesse()).max(0) as u32,
+            None => base,
         }
     }
 
-    /// Défense avec les bonus des pièces d'armure équipées.
+    /// Défense avec les bonus des pièces d'armure équipées et des potions.
     pub fn defense_totale(&self) -> u32 {
-        let mut defense = self.competences.defense;
+        let mut defense = self.competences.defense + self.bonus_de(Caracteristique::Defense);
         for piece in [
             &self.inventaire.casque,
             &self.inventaire.bustier,

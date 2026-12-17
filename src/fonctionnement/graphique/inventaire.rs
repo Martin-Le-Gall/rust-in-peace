@@ -1,10 +1,12 @@
 //! L'écran d'inventaire (touche E) : le héros, ses caractéristiques,
 //! son équipement et le contenu de son sac.
 //!
-//! Pour l'instant on regarde seulement : équiper un objet viendra avec une `Action`.
+//! Un clic sur un objet du sac l'équipe (ou le fait boire), un clic sur une pièce
+//! portée la range dans le sac : le clic devient une `Action`, comme les touches.
 
 use macroquad::color::{Color, WHITE};
 use macroquad::input::mouse_position;
+use macroquad::math::Rect;
 use macroquad::shapes::{draw_circle, draw_line, draw_rectangle, draw_rectangle_lines, draw_triangle};
 use macroquad::math::vec2;
 use macroquad::text::{draw_text, measure_text};
@@ -13,8 +15,9 @@ use macroquad::window::{screen_height, screen_width};
 
 use super::{couper_en_lignes, numero_planche, rectangle_arrondi, rgb, taille, Tuiles};
 use crate::arsenal::elements::nom_element;
-use crate::arsenal::inventaire::TAILLE_MAX_SAC;
-use crate::arsenal::objets::{Objet, Potion, TypeArmure};
+use crate::arsenal::inventaire::{Equipement, TAILLE_MAX_SAC};
+use crate::arsenal::objets::{Arme, Effet, Emplacement, Objet, Potion, TypeArmure};
+use crate::mode_de_jeu::deplacement::Action;
 use crate::mode_de_jeu::parties::Partie;
 
 /// Couleurs du parchemin et de l'encre.
@@ -29,13 +32,98 @@ const CASE_CLAIRE: Color = Color::new(0.87, 0.79, 0.63, 1.0);
 const COLONNES: usize = 5;
 const COTE_CASE: f32 = 78.0;
 
-/// Dessine tout l'écran d'inventaire par-dessus le jeu.
-pub fn dessiner(partie: &Partie, tuiles: &Tuiles) {
+/// Taille du parchemin.
+const LARGEUR: f32 = 888.0;
+const HAUTEUR: f32 = 620.0;
+
+/// Coin haut gauche du parchemin, au milieu de l'écran.
+fn coin() -> (f32, f32) {
+    ((screen_width() - LARGEUR) / 2.0, (screen_height() - HAUTEUR) / 2.0)
+}
+
+/// Les quatre places de l'équipement, dans l'ordre où elles sont dessinées.
+fn places() -> [(&'static str, Equipement); 4] {
+    [
+        ("Casque", Equipement::Armure(Emplacement::Casque)),
+        ("Bustier", Equipement::Armure(Emplacement::Bustier)),
+        ("Jambières", Equipement::Armure(Emplacement::Jambiere)),
+        ("Arme", Equipement::Arme),
+    ]
+}
+
+/// Le cadre de la place d'équipement numéro `i`.
+fn cadre_equipement(i: usize) -> Rect {
+    let (x, y) = coin();
+    Rect::new(x + 450.0 + (i % 2) as f32 * 205.0, y + 104.0 + (i / 2) as f32 * 52.0, 195.0, 44.0)
+}
+
+/// Le cadre de la case numéro `i` du sac.
+fn cadre_sac(i: usize) -> Rect {
+    let (x, y) = coin();
+    let cx = x + 450.0 + (i % COLONNES) as f32 * (COTE_CASE + 4.0);
+    let cy = y + 256.0 + (i / COLONNES) as f32 * (COTE_CASE + 4.0);
+    Rect::new(cx, cy, COTE_CASE, COTE_CASE)
+}
+
+/// La souris est-elle dans ce cadre ?
+fn survole(cadre: &Rect) -> bool {
+    let (sx, sy) = mouse_position();
+    cadre.contains(vec2(sx, sy))
+}
+
+/// Ce que fait un clic à l'endroit de la souris : équiper ou boire un objet du sac,
+/// ou ranger une pièce portée. `None` si le clic tombe à côté.
+pub fn action_sous_la_souris(partie: &Partie) -> Option<Action> {
+    let inventaire = &partie.heros.inventaire;
+    for i in 0..inventaire.sac.len() {
+        if survole(&cadre_sac(i)) {
+            return Some(Action::UtiliserObjet(i));
+        }
+    }
+    for (i, (_, equipement)) in places().into_iter().enumerate() {
+        if survole(&cadre_equipement(i)) && nom_porte(partie, &equipement).is_some() {
+            return Some(Action::Retirer(equipement));
+        }
+    }
+    None
+}
+
+/// Le nom de ce qui est porté à cette place (`None` si elle est vide).
+fn nom_porte(partie: &Partie, equipement: &Equipement) -> Option<&'static str> {
+    let inventaire = &partie.heros.inventaire;
+    match equipement {
+        Equipement::Arme => inventaire.arme.as_ref().map(|a| a.nom()),
+        Equipement::Armure(Emplacement::Casque) => inventaire.casque.as_ref().map(|a| a.nom()),
+        Equipement::Armure(Emplacement::Bustier) => inventaire.bustier.as_ref().map(|a| a.nom()),
+        Equipement::Armure(Emplacement::Jambiere) => inventaire.jambiere.as_ref().map(|a| a.nom()),
+    }
+}
+
+/// Ce que fait un objet, pour aider à choisir.
+fn description(objet: &Objet) -> String {
+    match objet {
+        Objet::Arme(arme) => {
+            let mut texte = format!("Force +{}", arme.bonus_force());
+            if arme.bonus_portee() > 0 {
+                texte += &format!(", portée +{}", arme.bonus_portee());
+            }
+            texte + &format!(", vitesse {:+}. Clic : équiper", arme.bonus_vitesse())
+        }
+        Objet::Armure(armure) => format!("Défense +{}. Clic : équiper", armure.bonus_defense()),
+        Objet::Potion(potion) => match potion.effet() {
+            Effet::Soin(pv) => format!("Rend {:.0} PV. Clic : boire", pv),
+            Effet::Bonus(_, valeur, duree) => format!("+{} pendant {:.0} s. Clic : boire", valeur, duree),
+            Effet::Guerison(_) => String::from("Guérit l'état de cet élément"),
+        },
+    }
+}
+
+/// Dessine tout l'écran d'inventaire par-dessus le jeu, avec le résultat du dernier clic.
+pub fn dessiner(partie: &Partie, tuiles: &Tuiles, message: &str) {
     let heros = &partie.heros;
-    let largeur = 888.0;
-    let hauteur = 620.0;
-    let x = (screen_width() - largeur) / 2.0;
-    let y = (screen_height() - hauteur) / 2.0;
+    let largeur = LARGEUR;
+    let hauteur = HAUTEUR;
+    let (x, y) = coin();
 
     draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(0.0, 0.0, 0.0, 0.6));
     rectangle_arrondi(x - 8.0, y - 8.0, largeur + 16.0, hauteur + 16.0, 16.0, BOIS);
@@ -56,7 +144,7 @@ pub fn dessiner(partie: &Partie, tuiles: &Tuiles) {
 
     let c = &heros.competences;
     let lignes = [
-        ("PV", format!("{:.0} / {:.0}", c.pv, heros.pv_max)),
+        ("PV", format!("{:.0} / {:.0}", c.pv, heros.competences.pv_max)),
         ("XP", format!("{} / {}", heros.xp, heros.xp_max)),
         ("Force", heros.force_totale().to_string()),
         ("Défense", heros.defense_totale().to_string()),
@@ -75,45 +163,42 @@ pub fn dessiner(partie: &Partie, tuiles: &Tuiles) {
         draw_text(valeur, gx + 370.0 - l, ly, 24.0, rgb(140, 40, 30));
     }
 
-    // ----- à droite : l'équipement porté
+    // ----- à droite : l'équipement porté (un clic le range dans le sac)
     let dx = x + 450.0;
     draw_text("Équipement", dx, y + 92.0, 26.0, ENCRE);
     let inventaire = &heros.inventaire;
-    let equipement = [
-        ("Casque", inventaire.casque.as_ref().map(|a| a.nom())),
-        ("Bustier", inventaire.bustier.as_ref().map(|a| a.nom())),
-        ("Jambières", inventaire.jambiere.as_ref().map(|a| a.nom())),
-        ("Arme", inventaire.arme.as_ref().map(|a| a.nom())),
-    ];
-    for (i, (emplacement, nom)) in equipement.iter().enumerate() {
-        let ex = dx + (i % 2) as f32 * 205.0;
-        let ey = y + 104.0 + (i / 2) as f32 * 52.0;
-        rectangle_arrondi(ex, ey, 195.0, 44.0, 8.0, CASE);
+    let mut info = None;
+    for (i, (emplacement, equipement)) in places().iter().enumerate() {
+        let cadre = cadre_equipement(i);
+        let (ex, ey) = (cadre.x, cadre.y);
+        let nom = nom_porte(partie, equipement);
+        rectangle_arrondi(ex, ey, cadre.w, cadre.h, 8.0, CASE);
+        if nom.is_some() && survole(&cadre) {
+            draw_rectangle_lines(ex, ey, cadre.w, cadre.h, 3.0, rgb(200, 140, 40));
+            info = Some(String::from("Clic : ranger dans le sac"));
+        }
         draw_text(emplacement, ex + 8.0, ey + 17.0, 17.0, BOIS);
         let (texte, couleur) = match nom {
-            Some(nom) => (*nom, ENCRE),
+            Some(nom) => (nom, ENCRE),
             None => ("vide", rgb(150, 125, 95)),
         };
         draw_text(texte, ex + 8.0, ey + 37.0, 19.0, couleur);
     }
 
-    // ----- à droite : le sac
+    // ----- à droite : le sac (un clic équipe l'objet, ou boit la potion)
     let sac = &inventaire.sac;
     draw_text(format!("Sac ({} / {})", sac.len(), TAILLE_MAX_SAC), dx, y + 244.0, 26.0, ENCRE);
-    let (souris_x, souris_y) = mouse_position();
-    let mut survole = None;
     for i in 0..TAILLE_MAX_SAC {
-        let cx = dx + (i % COLONNES) as f32 * (COTE_CASE + 4.0);
-        let cy = y + 256.0 + (i / COLONNES) as f32 * (COTE_CASE + 4.0);
+        let cadre = cadre_sac(i);
+        let (cx, cy) = (cadre.x, cadre.y);
         rectangle_arrondi(cx, cy, COTE_CASE, COTE_CASE, 8.0, CASE);
         let objet = match sac.get(i) {
             Some(objet) => objet,
             None => continue,
         };
-        let dessus = souris_x >= cx && souris_x < cx + COTE_CASE && souris_y >= cy && souris_y < cy + COTE_CASE;
-        if dessus {
+        if survole(&cadre) {
             draw_rectangle_lines(cx, cy, COTE_CASE, COTE_CASE, 3.0, rgb(200, 140, 40));
-            survole = Some(objet);
+            info = Some(format!("{} : {}", objet.nom(), description(objet)));
         }
         dessiner_icone(objet, cx + COTE_CASE / 2.0, cy + 26.0);
         // le nom en petit sous l'icône, sur deux lignes au plus
@@ -122,11 +207,16 @@ pub fn dessiner(partie: &Partie, tuiles: &Tuiles) {
             draw_text(ligne, cx + (COTE_CASE - l) / 2.0, cy + 56.0 + n as f32 * 12.0, 13.0, ENCRE);
         }
     }
-    if let Some(objet) = survole {
-        draw_text(objet.nom(), dx, y + 600.0, 22.0, rgb(140, 40, 30));
+    // en bas : l'objet survolé, sinon le résultat du dernier clic
+    let bas = match &info {
+        Some(texte) => texte.as_str(),
+        None => message,
+    };
+    for (n, ligne) in couper_en_lignes(bas, 420.0, 18).iter().take(2).enumerate() {
+        draw_text(ligne, dx, y + 594.0 + n as f32 * 18.0, 18.0, rgb(140, 40, 30));
     }
 
-    let aide = "E ou Échap pour fermer";
+    let aide = "Clic : équiper, boire, ranger.  E ou Échap : fermer";
     let l = measure_text(aide, None, 20, 1.0).width;
     draw_text(aide, x + 30.0 + (380.0 - l) / 2.0, y + hauteur - 16.0, 20.0, BOIS);
 }
@@ -148,10 +238,20 @@ fn dessiner_icone(objet: &Objet, x: f32, y: f32) {
             draw_circle(x, y + 4.0, 10.0, couleur); // le liquide
             draw_circle(x - 4.0, y - 2.0, 3.0, Color::new(1.0, 1.0, 1.0, 0.6)); // le reflet
         }
-        Objet::Arme(_) => {
+        Objet::Arme(Arme::Epee) => {
             draw_line(x - 13.0, y + 13.0, x + 13.0, y - 13.0, 5.0, rgb(200, 205, 215)); // la lame
             draw_line(x - 11.0, y + 3.0, x - 3.0, y + 11.0, 4.0, rgb(150, 100, 40)); // la garde
             draw_line(x - 13.0, y + 13.0, x - 18.0, y + 18.0, 4.0, rgb(90, 60, 30)); // la poignée
+        }
+        Objet::Arme(Arme::Hache) => {
+            draw_line(x - 14.0, y + 18.0, x + 8.0, y - 14.0, 4.0, rgb(120, 78, 40)); // le manche
+            // le fer, en demi-lune
+            draw_triangle(vec2(x + 2.0, y - 18.0), vec2(x + 18.0, y - 2.0), vec2(x + 14.0, y - 16.0), rgb(200, 205, 215));
+            draw_triangle(vec2(x + 2.0, y - 18.0), vec2(x + 18.0, y - 2.0), vec2(x + 4.0, y - 6.0), rgb(170, 175, 190));
+        }
+        Objet::Arme(Arme::Lance) => {
+            draw_line(x - 18.0, y + 18.0, x + 10.0, y - 10.0, 3.0, rgb(120, 78, 40)); // la hampe
+            draw_triangle(vec2(x + 19.0, y - 19.0), vec2(x + 6.0, y - 12.0), vec2(x + 12.0, y - 6.0), rgb(200, 205, 215)); // la pointe
         }
         Objet::Armure(armure) => {
             let couleur = match armure.type_armure {

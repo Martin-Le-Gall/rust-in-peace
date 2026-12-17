@@ -1,5 +1,7 @@
 //! Déplacements sur la carte.
 
+use crate::arsenal::inventaire::Equipement;
+use crate::mode_de_jeu::combat::Visee;
 use crate::mode_de_jeu::parties::{habitat_convient, Lieu, Partie};
 use crate::monde::biomes::Biome;
 use crate::monde::carte::Case;
@@ -51,6 +53,16 @@ pub enum Action {
     Bouger(Direction),
     Monter,
     Descendre,
+    /// Coup d'arme vers le point visé (clic gauche).
+    Frapper(Visee),
+    /// Sortilège vers le point visé (clic droit).
+    LancerSort(Visee),
+    /// Élément suivant (1) ou précédent (-1) pour les sortilèges (molette).
+    ChangerElement(i32),
+    /// Équiper l'objet du sac à cette place, ou le boire si c'est une potion.
+    UtiliserObjet(usize),
+    /// Ranger dans le sac l'arme ou la pièce d'armure portée.
+    Retirer(Equipement),
     Quitter,
 }
 
@@ -90,6 +102,32 @@ pub enum Evenement {
     MonteeMathis,
     /// Mathis crie (tous les 10 pas de chevauchée).
     MathisCrie,
+    /// Le héros n'a pas fini de recharger son attaque.
+    PasPret,
+    /// Le sortilège est parti.
+    SortLance,
+    /// Le coup d'arme n'a touché personne.
+    CoupDansLeVide,
+    /// Le héros a touché un ennemi : son nom, les PV perdus et sa case.
+    Touche(String, f32, Position),
+    /// Le héros a touché un animal passif, qui ne perd rien : son nom.
+    AnimalPassif(String),
+    /// Un ennemi est vaincu : son nom, l'xp gagnée et les niveaux gagnés.
+    Vaincu(String, u32, u32),
+    /// Un ennemi a frappé le héros : son nom et les PV perdus.
+    HerosBlesse(String, f32),
+    /// Le héros est tombé à 0 PV : il revient à son départ.
+    HerosMort,
+    /// L'élément des sortilèges a changé (lequel : `partie.element_sort`).
+    ElementChoisi,
+    /// Le héros a équipé un objet : son nom.
+    ObjetEquipe(String),
+    /// Le héros a rangé un objet dans son sac : son nom.
+    ObjetRetire(String),
+    /// Le héros a bu une potion : son nom.
+    PotionBue(String),
+    /// L'objet ne peut pas être utilisé ou rangé : pourquoi.
+    InventaireImpossible(String),
 }
 
 /// Indique si on peut entrer sur cette case, à pied (`None`) ou avec la monture donnée.
@@ -275,7 +313,7 @@ pub fn monter(partie: &mut Partie) -> Evenement {
 }
 
 /// Remet une monture refusée sur la carte, à cette position.
-fn remettre_sur_la_carte(partie: &mut Partie, monture: Monture, position: Position) {
+pub fn remettre_sur_la_carte(partie: &mut Partie, monture: Monture, position: Position) {
     match monture {
         Monture::Animal(mut animal) => {
             animal.position = position;

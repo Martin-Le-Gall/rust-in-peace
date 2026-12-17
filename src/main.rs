@@ -22,6 +22,7 @@ mod fonctionnement {
 mod mode_de_jeu{
     pub mod combat;
     pub mod deplacement;
+    pub mod equipement;
     pub mod parties;
 }
 
