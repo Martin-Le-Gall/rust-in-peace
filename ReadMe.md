@@ -122,7 +122,7 @@ Les règles du jeu sont séparées de l'affichage. La seule bibliothèque extern
 
 ### Hugo
 
-Fichiers `personnages`, `combat.rs`, `équipement.rs` et `biomes.rs
+Fichiers `personnages`, `combat.rs`, `équipement.rs` et `biomes.rs`
 
 ### Martin
 
