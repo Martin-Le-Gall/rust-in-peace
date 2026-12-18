@@ -1,25 +1,24 @@
-//! Personnages non joueurs : ils ne combattent pas, ils discutent.
-//! Matteo est un PNJ spécial qu'on croise un peu partout dans des situations loufoques.
-
 use crate::mode_de_jeu::deplacement::Position;
+use crate::personnages::entite::Bavard;
 
-/// Un personnage non joueur.
 pub struct Pnj {
     pub nom: String,
     pub position: Position,
-    /// Messages dits à tour de rôle quand le héros lui parle.
     pub messages: Vec<String>,
-    /// Index du prochain message à dire.
     prochain_message: usize,
 }
 
 impl Pnj {
     /// Crée un PNJ avec ses messages.
-    pub fn new(nom: &str, position: Position, messages: Vec<&str>) -> Self {
+    pub fn new(nom: &str, position: Position, textes: Vec<&str>) -> Self {
+        let mut messages = Vec::new();
+        for texte in textes {
+            messages.push(texte.to_string());
+        }
         Self {
             nom: nom.to_string(),
             position,
-            messages: messages.into_iter().map(|m| m.to_string()).collect(),
+            messages,
             prochain_message: 0,
         }
     }
@@ -28,21 +27,8 @@ impl Pnj {
     pub fn matteo(situation: SituationMatteo, position: Position) -> Self {
         Self::new("Matteo", position, situation.messages())
     }
-
-    /// Renvoie le message suivant du PNJ ; après le dernier, il recommence au premier.
-    ///
-    /// Renvoie `None` si le PNJ n'a rien à dire.
-    pub fn parler(&mut self) -> Option<&str> {
-        if self.messages.is_empty() {
-            return None;
-        }
-        let index = self.prochain_message;
-        self.prochain_message = (index + 1) % self.messages.len();
-        Some(&self.messages[index])
-    }
 }
 
-/// Situations loufoques dans lesquelles on peut croiser Matteo.
 #[derive(Clone, Copy, PartialEq)]
 pub enum SituationMatteo {
     CoinceDansUnArbre,
@@ -50,11 +36,9 @@ pub enum SituationMatteo {
     DuelAvecUnPingouin,
     PerduDansLeDesert,
     SurUneBaleine,
-    /// Il traverse le coin en courant, un animal du biome à ses trousses.
     PoursuiviParUnAnimal,
 }
 
-/// Toutes les situations de Matteo.
 pub const SITUATIONS_MATTEO: [SituationMatteo; 6] = [
     SituationMatteo::CoinceDansUnArbre,
     SituationMatteo::VendeurDeCailloux,
@@ -93,5 +77,17 @@ impl SituationMatteo {
                 "Je lui ai juste dit qu'il était mignon !",
             ],
         }
+    }
+}
+
+impl Bavard for Pnj {
+    /// Tout ce qu'il peut dire.
+    fn repliques(&self) -> &[String] {
+        &self.messages
+    }
+
+    /// Le numéro de sa prochaine réplique.
+    fn prochaine_replique(&mut self) -> &mut usize {
+        &mut self.prochain_message
     }
 }

@@ -1,8 +1,5 @@
-//! Objets du jeu : potions, armes et armures, avec leurs effets et leurs bonus.
-
 use crate::arsenal::elements::{nom_element, Element};
 
-/// Tout ce qui peut être rangé dans le sac.
 pub enum Objet {
     Potion(Potion),
     Arme(Arme),
@@ -10,6 +7,25 @@ pub enum Objet {
 }
 
 impl Objet {
+    /// Tous les objets qu'un ennemi vaincu peut laisser tomber.
+    pub fn butins_possibles() -> Vec<Objet> {
+        let mut objets = vec![
+            Objet::Potion(Potion::Soin),
+            Objet::Potion(Potion::Force),
+            Objet::Potion(Potion::Defense),
+            Objet::Potion(Potion::Vitesse),
+            Objet::Arme(Arme::Epee),
+            Objet::Arme(Arme::Hache),
+            Objet::Arme(Arme::Lance),
+        ];
+        for type_armure in [TypeArmure::Ecuyer, TypeArmure::Chevalier, TypeArmure::Royale] {
+            for emplacement in [Emplacement::Casque, Emplacement::Bustier, Emplacement::Jambiere] {
+                objets.push(Objet::Armure(Armure { type_armure, emplacement }));
+            }
+        }
+        objets
+    }
+
     /// Renvoie le nom de l'objet, pour l'affichage.
     pub fn nom(&self) -> String {
         match self {
@@ -20,17 +36,14 @@ impl Objet {
     }
 }
 
-/// Potions que le joueur peut boire.
 pub enum Potion {
     Soin,
     Force,
     Defense,
     Vitesse,
-    /// Guérit l'état infligé par l'élément indiqué.
     Antidote(Element),
 }
 
-/// Compétence modifiée temporairement par une potion ou un état.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Caracteristique {
     Force,
@@ -38,14 +51,10 @@ pub enum Caracteristique {
     Vitesse,
 }
 
-/// Effet produit quand on boit une potion.
 pub enum Effet {
-    /// PV rendus immédiatement.
     Soin(f32),
-    /// Compétence augmentée, valeur du bonus, durée en secondes.
     Bonus(Caracteristique, u32, f32),
-    /// Guérit l'état lié à cet élément.
-    Guerison(Element),
+    Guerison,
 }
 
 impl Potion {
@@ -67,18 +76,14 @@ impl Potion {
             Potion::Force => Effet::Bonus(Caracteristique::Force, 30, 30.0),
             Potion::Defense => Effet::Bonus(Caracteristique::Defense, 15, 30.0),
             Potion::Vitesse => Effet::Bonus(Caracteristique::Vitesse, 40, 20.0),
-            Potion::Antidote(element) => Effet::Guerison(*element),
+            Potion::Antidote(_) => Effet::Guerison,
         }
     }
 }
 
-/// Armes que le héros peut équiper.
 pub enum Arme {
-    /// Attaque rapide.
     Epee,
-    /// Attaque lente mais forte.
     Hache,
-    /// Attaque de loin.
     Lance,
 }
 
@@ -120,21 +125,19 @@ impl Arme {
     }
 }
 
-/// Les trois armures du jeu.
+#[derive(Clone, Copy)]
 pub enum TypeArmure {
     Ecuyer,
     Chevalier,
     Royale,
 }
 
-/// Partie du corps protégée par une pièce d'armure.
 pub enum Emplacement {
     Casque,
     Bustier,
     Jambiere,
 }
 
-/// Pièce d'armure : une armure donnée, pour un emplacement donné.
 pub struct Armure {
     pub type_armure: TypeArmure,
     pub emplacement: Emplacement,

@@ -1,11 +1,3 @@
-//! L'état du jeu en une seule ligne de texte : l'hôte l'envoie, l'invité l'affiche.
-//!
-//! Les morceaux sont séparés par « ; », les mots d'un morceau par des espaces :
-//! `LIEU MONDE;MOI HUGO 0 FEU AUCUN A_PIED x=64|y=109|...;AUTRE MARTIN ...;BOSS 600;`
-//! `MONSTRE GOBELIN FORET 120 40 60 0.5;ANIMAL VACHE 68 111 0;PNJ CAILLOUX 70 104`
-//!
-//! Dans l'état, MOI est le héros de l'invité (celui qui lit) et AUTRE celui de l'hôte.
-
 use std::str::FromStr;
 
 use crate::arsenal::elements::Element;
@@ -21,20 +13,19 @@ use crate::personnages::heros::{Bonus, Heros, Monture};
 use crate::personnages::monstre::{Monstre, TypeMonstre};
 use crate::personnages::pnj::{Pnj, SituationMatteo, SITUATIONS_MATTEO};
 
-// ================================================================== côté hôte : écrire l'état
-
 /// L'état du jeu chez l'hôte, en une seule ligne.
 pub fn etat_en_texte(partie: &Partie) -> String {
     let mut morceaux = vec![match partie.lieu() {
         Lieu::Monde => String::from("LIEU MONDE"),
         Lieu::Tour(numero) => format!("LIEU TOUR {}", numero),
         Lieu::Arene => String::from("LIEU ARENE"),
+        Lieu::Maison(numero) => format!("LIEU MAISON {}", numero),
     }];
     morceaux.push(joueur_en_texte("AUTRE", partie.personnage, &partie.heros, partie.recharge_heros, &partie.element_sort));
     if let Some(c) = &partie.compagnon {
         morceaux.push(joueur_en_texte("MOI", c.personnage, &c.heros, c.recharge, &c.element_sort));
     }
-    morceaux.push(format!("BOSS {}", partie.boss.competences.pv));
+    morceaux.push(format!("BOSS {} {} {}", partie.boss.competences.pv, partie.boss.position.x, partie.boss.position.y));
     for monstre in &partie.monstres {
         let p = monstre.position;
         let nom = type_en_texte(&monstre.type_monstre);
@@ -44,7 +35,7 @@ pub fn etat_en_texte(partie: &Partie) -> String {
         let p = animal.position;
         let pv = match &animal.competences {
             Some(c) => c.pv,
-            None => 0.0, // un animal passif n'a pas de PV
+            None => 0.0,
         };
         morceaux.push(format!("ANIMAL {} {} {} {}", espece_en_texte(&animal.espece), p.x, p.y, pv));
     }
@@ -99,7 +90,6 @@ pub fn heros_en_une_ligne(heros: &Heros) -> String {
 pub fn heros_depuis_une_ligne(personnage: Personnage, texte: &str) -> Result<Heros, String> {
     let mut heros = Heros::new(personnage.nom(), Element::Feu, Position { x: 0, y: 0 });
     lire_heros(&texte.replace('|', "\n"), &mut heros)?;
-    // « NaN » est un nombre pour Rust, mais pas un nombre de PV
     if !heros.competences.pv.is_finite() || !heros.competences.pv_max.is_finite() {
         return Err(String::from("Héros illisible : ses PV ne sont pas des nombres."));
     }
@@ -111,9 +101,6 @@ fn situation_de(pnj: &Pnj) -> Option<SituationMatteo> {
     SITUATIONS_MATTEO.into_iter().find(|situation| pnj.messages == situation.messages())
 }
 
-// ================================================================== côté invité : lire l'état
-
-/// Un joueur relu dans l'état.
 struct Joueur {
     personnage: Personnage,
     heros: Heros,
@@ -122,13 +109,12 @@ struct Joueur {
 }
 
 /// Met à jour la partie de l'invité avec l'état reçu de l'hôte.
-///
-/// On lit d'abord toute la ligne : si un morceau est abîmé, rien n'est changé.
 pub fn appliquer_etat(partie: &mut Partie, ligne: &str) -> Result<(), String> {
     let mut lieu = Lieu::Monde;
     let mut moi = None;
     let mut autre = None;
     let mut pv_boss = partie.boss.competences.pv;
+    let mut place_boss = partie.boss.position;
     let mut monstres = Vec::new();
     let mut animaux = Vec::new();
     let mut pnjs = Vec::new();
@@ -150,9 +136,19 @@ pub fn appliquer_etat(partie: &mut Partie, ligne: &str) -> Result<(), String> {
                 }
                 lieu = Lieu::Tour(numero);
             }
+            ["LIEU", "MAISON", numero] => {
+                let numero: usize = nombre(numero)?;
+                if numero >= partie.carte.maisons.len() {
+                    return Err(format!("Maison inconnue : {}", numero));
+                }
+                lieu = Lieu::Maison(numero);
+            }
             ["MOI", reste @ ..] => moi = Some(texte_en_joueur(reste)?),
             ["AUTRE", reste @ ..] => autre = Some(texte_en_joueur(reste)?),
-            ["BOSS", pv] => pv_boss = nombre(pv)?,
+            ["BOSS", pv, x, y] => {
+                pv_boss = nombre(pv)?;
+                place_boss = position(x, y)?;
+            }
             ["MONSTRE", nom, biome, x, y, pv, recharge] => {
                 let mut monstre = Monstre::new(texte_en_type(nom)?, texte_en_biome(biome)?, position(x, y)?);
                 monstre.competences.pv = nombre(pv)?;
@@ -169,7 +165,6 @@ pub fn appliquer_etat(partie: &mut Partie, ligne: &str) -> Result<(), String> {
             ["PNJ", situation, x, y] => pnjs.push(Pnj::matteo(texte_en_situation(situation)?, position(x, y)?)),
             ["POURSUITE", espece, pas, cases @ ..] => {
                 let mut chemin = Vec::new();
-                // les coordonnées vont deux par deux : x puis y
                 for case in cases.chunks(2) {
                     match case {
                         [x, y] => chemin.push(position(x, y)?),
@@ -179,7 +174,6 @@ pub fn appliquer_etat(partie: &mut Partie, ligne: &str) -> Result<(), String> {
                 poursuite = Poursuite::en_cours(chemin, nombre(pas)?, texte_en_espece(espece)?);
             }
             ["SORT", x, y, dx, dy, element] => {
-                // qui l'a lancé ne change pas le dessin
                 sorts.push(Sort::a_dessiner(nombre(x)?, nombre(y)?, nombre(dx)?, nombre(dy)?, lire_element(element)?, partie.personnage));
             }
             ["TIR", x, y, dx, dy, tir] => {
@@ -199,13 +193,13 @@ pub fn appliquer_etat(partie: &mut Partie, ligne: &str) -> Result<(), String> {
         _ => return Err(String::from("L'état reçu ne contient pas les deux héros.")),
     };
 
-    // tout est lu : on peut remplacer
     partie.personnage = moi.personnage;
     partie.heros = moi.heros;
     partie.recharge_heros = moi.recharge;
     partie.element_sort = moi.element_sort;
     partie.compagnon = Some(Compagnon::new(autre.personnage, autre.heros));
     partie.boss.competences.pv = pv_boss;
+    partie.boss.position = place_boss;
     partie.installer(lieu, monstres, animaux, pnjs, poursuite);
     partie.sorts = sorts;
     partie.projectiles = projectiles;
@@ -249,12 +243,12 @@ pub fn nombre<T: FromStr>(mot: &str) -> Result<T, String> {
     }
 }
 
+/// Lit une position écrite en deux nombres.
 pub fn position(x: &str, y: &str) -> Result<Position, String> {
     Ok(Position { x: nombre(x)?, y: nombre(y)? })
 }
 
-// ================================================================== les traductions mot <-> valeur
-
+/// Le texte qui représente : personnage.
 pub fn personnage_en_texte(personnage: Personnage) -> &'static str {
     match personnage {
         Personnage::Dimitri => "DIMITRI",
@@ -263,6 +257,7 @@ pub fn personnage_en_texte(personnage: Personnage) -> &'static str {
     }
 }
 
+/// Relit le texte qui représente : personnage.
 pub fn texte_en_personnage(mot: &str) -> Result<Personnage, String> {
     match mot {
         "DIMITRI" => Ok(Personnage::Dimitri),
@@ -272,6 +267,7 @@ pub fn texte_en_personnage(mot: &str) -> Result<Personnage, String> {
     }
 }
 
+/// Le texte qui représente : biome.
 fn biome_en_texte(biome: Biome) -> &'static str {
     match biome {
         Biome::Foret => "FORET",
@@ -281,6 +277,7 @@ fn biome_en_texte(biome: Biome) -> &'static str {
     }
 }
 
+/// Relit le texte qui représente : biome.
 fn texte_en_biome(mot: &str) -> Result<Biome, String> {
     match mot {
         "FORET" => Ok(Biome::Foret),
@@ -291,6 +288,7 @@ fn texte_en_biome(mot: &str) -> Result<Biome, String> {
     }
 }
 
+/// Le texte qui représente : type de monstre.
 fn type_en_texte(type_monstre: &TypeMonstre) -> &'static str {
     match type_monstre {
         TypeMonstre::Gobelin => "GOBELIN",
@@ -305,6 +303,7 @@ fn type_en_texte(type_monstre: &TypeMonstre) -> &'static str {
     }
 }
 
+/// Relit le texte qui représente : type de monstre.
 fn texte_en_type(mot: &str) -> Result<TypeMonstre, String> {
     match mot {
         "GOBELIN" => Ok(TypeMonstre::Gobelin),
@@ -320,6 +319,7 @@ fn texte_en_type(mot: &str) -> Result<TypeMonstre, String> {
     }
 }
 
+/// Le texte qui représente : espèce.
 fn espece_en_texte(espece: &Espece) -> &'static str {
     match espece {
         Espece::Cheval => "CHEVAL",
@@ -343,6 +343,7 @@ fn espece_en_texte(espece: &Espece) -> &'static str {
     }
 }
 
+/// Relit le texte qui représente : espèce.
 fn texte_en_espece(mot: &str) -> Result<Espece, String> {
     match mot {
         "CHEVAL" => Ok(Espece::Cheval),
@@ -367,6 +368,7 @@ fn texte_en_espece(mot: &str) -> Result<Espece, String> {
     }
 }
 
+/// Le texte qui représente : situation de Matteo.
 fn situation_en_texte(situation: SituationMatteo) -> &'static str {
     match situation {
         SituationMatteo::CoinceDansUnArbre => "ARBRE",
@@ -378,6 +380,7 @@ fn situation_en_texte(situation: SituationMatteo) -> &'static str {
     }
 }
 
+/// Relit le texte qui représente : situation de Matteo.
 fn texte_en_situation(mot: &str) -> Result<SituationMatteo, String> {
     match mot {
         "ARBRE" => Ok(SituationMatteo::CoinceDansUnArbre),
@@ -390,6 +393,7 @@ fn texte_en_situation(mot: &str) -> Result<SituationMatteo, String> {
     }
 }
 
+/// Le texte qui représente : caractéristique.
 fn caracteristique_en_texte(caracteristique: Caracteristique) -> &'static str {
     match caracteristique {
         Caracteristique::Force => "FORCE",
@@ -398,6 +402,7 @@ fn caracteristique_en_texte(caracteristique: Caracteristique) -> &'static str {
     }
 }
 
+/// Relit le texte qui représente : caractéristique.
 fn texte_en_caracteristique(mot: &str) -> Result<Caracteristique, String> {
     match mot {
         "FORCE" => Ok(Caracteristique::Force),
@@ -407,6 +412,7 @@ fn texte_en_caracteristique(mot: &str) -> Result<Caracteristique, String> {
     }
 }
 
+/// Le texte qui représente : coup.
 pub fn coup_en_texte(coup: Coup) -> &'static str {
     match coup {
         Coup::Lame => "LAME",
@@ -417,6 +423,7 @@ pub fn coup_en_texte(coup: Coup) -> &'static str {
     }
 }
 
+/// Relit le texte qui représente : coup.
 pub fn texte_en_coup(mot: &str) -> Result<Coup, String> {
     match mot {
         "LAME" => Ok(Coup::Lame),
@@ -428,6 +435,7 @@ pub fn texte_en_coup(mot: &str) -> Result<Coup, String> {
     }
 }
 
+/// Le texte qui représente : tir.
 fn tir_en_texte(tir: Tir) -> &'static str {
     match tir {
         Tir::BouleMagique => "BOULE_MAGIQUE",
@@ -438,6 +446,7 @@ fn tir_en_texte(tir: Tir) -> &'static str {
     }
 }
 
+/// Relit le texte qui représente : tir.
 fn texte_en_tir(mot: &str) -> Result<Tir, String> {
     match mot {
         "BOULE_MAGIQUE" => Ok(Tir::BouleMagique),

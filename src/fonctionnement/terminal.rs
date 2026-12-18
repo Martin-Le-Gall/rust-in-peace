@@ -1,4 +1,3 @@
-//! Version terminal du jeu : la carte en caractères, les actions au clavier avec Entrée.
 use std::io;
 
 use crate::fonctionnement::messages::{texte_evenement, texte_position};
@@ -7,23 +6,17 @@ use crate::mode_de_jeu::deplacement::{deplacer_mobs, Action, Direction, Evenemen
 use crate::mode_de_jeu::parties::{Partie, Personnage, PERSONNAGES};
 use crate::monde::carte::coin_vue;
 
-/// Largeur de la partie de la carte visible à l'écran, en cases.
 const VUE_LARGEUR: i32 = 60;
-/// Hauteur de la partie de la carte visible à l'écran, en cases.
 const VUE_HAUTEUR: i32 = 20;
-/// Nombre d'actions entre deux apparitions de Matteo près du héros.
 const ACTIONS_ENTRE_MATTEO: u32 = 40;
-/// Après un changement de biome, Matteo ne revient pas avant ce nombre d'actions.
 const ACTIONS_MIN_MATTEO: u32 = 5;
 
-/// Ce que le joueur tape : une action de jeu, ou sauvegarder.
 enum Commande {
     Jouer(Action),
     Sauvegarder,
 }
 
 /// Lance une partie dans le terminal, jusqu'à ce que le joueur quitte.
-/// La progression du héros est reprise au début et enregistrée à la fin.
 pub fn jouer() {
     let personnage = match choisir_personnage() {
         Some(personnage) => personnage,
@@ -38,19 +31,10 @@ pub fn jouer() {
     let mut depuis_matteo = 0;
     let mut dernier_biome = partie.biome_du_heros();
     loop {
-        // Au tour par tour, Matteo court d'une case à chaque action, et surgit près du héros
-        // à chaque changement de biome ou toutes les quelques actions.
         partie.avancer_poursuite();
         deplacer_mobs(&mut partie);
         depuis_matteo += 1;
-        let biome = partie.biome_du_heros();
-        let change_de_biome = match (dernier_biome, biome) {
-            (Some(avant), Some(maintenant)) => avant != maintenant,
-            _ => false,
-        };
-        if biome.is_some() {
-            dernier_biome = biome;
-        }
+        let change_de_biome = partie.a_change_de_biome(&mut dernier_biome);
         if depuis_matteo >= ACTIONS_ENTRE_MATTEO || (change_de_biome && depuis_matteo >= ACTIONS_MIN_MATTEO) {
             depuis_matteo = 0;
             if let Some(evenement) = partie.faire_apparaitre_matteo() {
@@ -92,15 +76,14 @@ fn montrer(evenement: &Evenement, partie: &Partie) {
     }
 }
 
-/// Le héros est mort : on sauvegarde (son sac est gardé), puis le joueur valide
-/// avec Entrée pour réapparaître à son dernier point de sauvegarde.
+/// Le héros est mort : on sauvegarde.
 fn mourir(partie: &mut Partie) {
     if let Err(erreur) = sauvegarde::enregistrer(partie) {
         println!("{}", erreur);
     }
     println!("*** TU ES MORT *** (Entrée pour réapparaître)");
     let mut saisie = String::new();
-    let _ = io::stdin().read_line(&mut saisie); // n'importe quelle réponse valide
+    let _ = io::stdin().read_line(&mut saisie);
     if let Some(evenement) = partie.executer(Action::Reapparaitre) {
         montrer(&evenement, partie);
     }
@@ -119,7 +102,7 @@ fn choisir_personnage() -> Option<Personnage> {
         }
         let mut saisie = String::new();
         match io::stdin().read_line(&mut saisie) {
-            Ok(0) | Err(_) => return None, // fin de l'entrée (Ctrl+D) ou erreur
+            Ok(0) | Err(_) => return None,
             Ok(_) => {}
         }
         match saisie.trim() {
@@ -131,8 +114,7 @@ fn choisir_personnage() -> Option<Personnage> {
     }
 }
 
-/// Affiche la partie de la carte autour du héros (`@`), avec les PNJ (`M`),
-/// le repaire du dragon (`D`), les monstres (`&`) et les animaux (`a`) visibles.
+/// Affiche la partie de la carte autour du héros.
 fn afficher_carte(partie: &Partie) {
     let carte = partie.carte_actuelle();
     let heros = partie.heros.position;
@@ -166,15 +148,12 @@ fn afficher_carte(partie: &Partie) {
 }
 
 /// Lit une touche au clavier et la traduit en commande.
-///
-/// z / q / s / d : se déplacer, f : monter ou descendre, v : sauvegarder,
-/// x : quitter (en sauvegardant).
 fn lire_commande() -> Commande {
     loop {
         println!("Action (z q s d : bouger, f : monter / descendre, v : sauvegarder, x : quitter) :");
         let mut saisie = String::new();
         match io::stdin().read_line(&mut saisie) {
-            Ok(0) | Err(_) => return Commande::Jouer(Action::Quitter), // fin de l'entrée (Ctrl+D) ou erreur
+            Ok(0) | Err(_) => return Commande::Jouer(Action::Quitter),
             Ok(_) => {}
         }
         match saisie.trim() {

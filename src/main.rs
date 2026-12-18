@@ -1,7 +1,4 @@
-// Les fonctions de dessin prennent beaucoup de coordonnées (case, pixels, temps...) :
-// les regrouper dans des structures compliquerait le code pour rien.
 #![allow(clippy::too_many_arguments)]
-// On garde les `if` imbriqués, plus lisibles que leur version fusionnée (`if let ... && ...`).
 #![allow(clippy::collapsible_if)]
 
 mod arsenal {
@@ -14,7 +11,7 @@ mod arsenal {
 mod fonctionnement {
     pub mod graphique;
     pub mod messages;
-    pub mod pixels;
+    pub mod asset;
     pub mod sauvegarde;
     pub mod terminal;
 }
@@ -35,6 +32,7 @@ mod monde{
 mod personnages{
     pub mod animaux;
     pub mod boss;
+    pub mod entite;
     pub mod heros;
     pub mod monstre;
     pub mod pnj;

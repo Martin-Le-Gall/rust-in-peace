@@ -1,16 +1,10 @@
-//! Ce qui arrive pendant la partie, envoyé par l'hôte à l'invité : des effets à animer
-//! (dégâts, coups, mort...) et des textes pour la boîte de dialogue.
-
 use crate::fonctionnement::messages::texte_evenement;
-use crate::mode_de_jeu::deplacement::Evenement;
+use crate::mode_de_jeu::deplacement::{Butin, Evenement};
 use crate::mode_de_jeu::parties::Partie;
 use crate::reseau::etat::{coup_en_texte, nombre, position, texte_en_coup};
 
-/// Une nouvelle reçue par l'invité.
 pub enum Nouvelle {
-    /// À montrer comme en solo (avec son animation).
     Evenement(Evenement),
-    /// Une phrase toute prête.
     Texte(String),
 }
 
@@ -20,14 +14,12 @@ pub fn visible_par_tous(evenement: &Evenement) -> bool {
 }
 
 /// Un événement en une ligne (`None` s'il n'y a rien à montrer).
-/// Les textes sont écrits du point de vue du héros de `partie`.
 pub fn evenement_en_texte(evenement: &Evenement, partie: &Partie) -> Option<String> {
-    // seuls les événements animés ont leur mot à eux ; tous les autres deviennent un texte
     match evenement {
         Evenement::Touche(_, perte, p) => Some(format!("TOUCHE;{};{};{}", perte, p.x, p.y)),
         Evenement::HerosBlesse(_, perte) => Some(format!("BLESSE;{}", perte)),
         Evenement::EnnemiFrappe(de, sur, coup) => Some(format!("FRAPPE;{};{};{};{};{}", de.x, de.y, sur.x, sur.y, coup_en_texte(*coup))),
-        Evenement::Vaincu(nom, xp, niveaux) => Some(format!("VAINCU;{};{};{}", nom, xp, niveaux)),
+        Evenement::Vaincu(nom, xp, niveaux, butin) => Some(format!("VAINCU;{};{};{};{}", nom, xp, niveaux, butin_en_texte(butin))),
         Evenement::HerosMort => Some(String::from("MORT")),
         Evenement::Reapparition => Some(String::from("REAPPARITION")),
         Evenement::ElementChoisi => Some(String::from("ELEMENT")),
@@ -48,11 +40,30 @@ pub fn texte_en_nouvelle(ligne: &str) -> Result<Nouvelle, String> {
         ["TOUCHE", perte, x, y] => Evenement::Touche(String::new(), nombre(perte)?, position(x, y)?),
         ["BLESSE", perte] => Evenement::HerosBlesse(String::new(), nombre(perte)?),
         ["FRAPPE", x, y, cible_x, cible_y, coup] => Evenement::EnnemiFrappe(position(x, y)?, position(cible_x, cible_y)?, texte_en_coup(coup)?),
-        ["VAINCU", nom, xp, niveaux] => Evenement::Vaincu(nom.to_string(), nombre(xp)?, nombre(niveaux)?),
+        ["VAINCU", nom, xp, niveaux, butin @ ..] => Evenement::Vaincu(nom.to_string(), nombre(xp)?, nombre(niveaux)?, texte_en_butin(butin)?),
         ["MORT"] => Evenement::HerosMort,
         ["REAPPARITION"] => Evenement::Reapparition,
         ["ELEMENT"] => Evenement::ElementChoisi,
         _ => return Err(format!("Nouvelle inconnue : « {} »", ligne)),
     };
     Ok(Nouvelle::Evenement(evenement))
+}
+
+/// Le butin d'un ennemi vaincu, à la fin de la ligne `VAINCU`.
+fn butin_en_texte(butin: &Butin) -> String {
+    match butin {
+        Butin::Rien => String::from("RIEN"),
+        Butin::Gagne(objet) => format!("GAGNE;{}", objet),
+        Butin::SacPlein(objet) => format!("SAC_PLEIN;{}", objet),
+    }
+}
+
+/// Relit un butin écrit par `butin_en_texte`.
+fn texte_en_butin(mots: &[&str]) -> Result<Butin, String> {
+    match mots {
+        ["RIEN"] => Ok(Butin::Rien),
+        ["GAGNE", objet] => Ok(Butin::Gagne(objet.to_string())),
+        ["SAC_PLEIN", objet] => Ok(Butin::SacPlein(objet.to_string())),
+        _ => Err(format!("Butin inconnu : « {} »", mots.join(";"))),
+    }
 }

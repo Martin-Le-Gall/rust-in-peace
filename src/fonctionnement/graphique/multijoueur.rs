@@ -1,6 +1,4 @@
-//! Les écrans avant une partie à deux : attendre un invité, ou taper l'adresse de l'hôte.
-
-use macroquad::color::Color;
+use macroquad::color::{Color, WHITE};
 use macroquad::input::{get_char_pressed, is_key_down, is_key_pressed, is_quit_requested, KeyCode};
 use macroquad::miniquad::window::clipboard_get;
 use macroquad::shapes::draw_rectangle;
@@ -15,12 +13,10 @@ use crate::mode_de_jeu::parties::Partie;
 use crate::reseau::connexion::{mon_adresse, Attente, Connexion};
 use crate::reseau::session::{Hote, Invite, Visiteur};
 
-/// Longueur maximale de l'adresse tapée.
 const LONGUEUR_ADRESSE: usize = 40;
-/// Temps laissé à l'hôte pour répondre à notre bonjour, en secondes.
+const CONSEIL_RESEAU: &str = "Vous devez être sur le même réseau (même Wi-Fi ou même partage de connexion).";
 const PATIENCE: f32 = 8.0;
 
-/// Ce qu'il faut pour dessiner le décor flou derrière les écrans du menu.
 pub struct Decor<'a> {
     pub vitrine: &'a Partie,
     pub plan: &'a Plan,
@@ -28,7 +24,6 @@ pub struct Decor<'a> {
     pub vignette: &'a Texture2D,
 }
 
-const BLANC: Color = Color::new(1.0, 1.0, 1.0, 1.0);
 const DORE: Color = Color::new(1.0, 0.85, 0.45, 1.0);
 
 /// Un fond sombre derrière les textes, pour les lire par-dessus le décor.
@@ -43,7 +38,6 @@ fn points(temps: f32) -> String {
 }
 
 /// Écran de l'hôte : montre son adresse jusqu'à ce qu'un invité arrive dans la partie.
-/// Renvoie une erreur (la fin à donner au menu) si on annule.
 pub async fn attendre_un_invite(fond: &mut Fond, decor: &Decor<'_>, partie: &mut Partie) -> Result<Hote, Fin> {
     let attente = match Attente::ouvrir() {
         Ok(attente) => attente,
@@ -68,7 +62,6 @@ pub async fn attendre_un_invite(fond: &mut Fond, decor: &Decor<'_>, partie: &mut
         temps += dt;
         depuis_arrivee += dt;
 
-        // un nouveau visiteur : on attend qu'il dise bonjour avant de commencer
         match visiteur.take() {
             None => match attente.invite_arrive() {
                 Some(Ok(connexion)) => {
@@ -83,7 +76,6 @@ pub async fn attendre_un_invite(fond: &mut Fond, decor: &Decor<'_>, partie: &mut
                     partie.accueillir(personnage, heros);
                     return Ok(arrivant.accepter());
                 }
-                // toujours muet au bout d'un moment : on laisse la place à un autre
                 Ok(None) if depuis_arrivee > PATIENCE => message = String::from("Quelqu'un s'est connecté sans se présenter."),
                 Ok(None) => visiteur = Some(arrivant),
                 Err(erreur) => message = erreur,
@@ -93,10 +85,10 @@ pub async fn attendre_un_invite(fond: &mut Fond, decor: &Decor<'_>, partie: &mut
         fond.dessiner(decor, dt);
         dessiner_titre("Créer un jeu");
         dessiner_cadre();
-        ecrire_au_milieu("Donne cette adresse à l'autre joueur :", 320.0, 28, BLANC);
+        ecrire_au_milieu("Donne cette adresse à l'autre joueur :", 320.0, 28, WHITE);
         ecrire_au_milieu(&adresse, 380.0, 48, DORE);
-        ecrire_au_milieu("Vous devez être sur le même réseau (même Wi-Fi ou même partage de connexion).", 430.0, 22, BLANC);
-        ecrire_au_milieu(&format!("{} attend son compagnon{}", partie.personnage.nom(), points(temps)), 500.0, 26, BLANC);
+        ecrire_au_milieu(CONSEIL_RESEAU, 430.0, 22, WHITE);
+        ecrire_au_milieu(&format!("{} attend son compagnon{}", partie.personnage.nom(), points(temps)), 500.0, 26, WHITE);
         ecrire_au_milieu(&message, 560.0, 22, DORE);
         dessiner_aide("Échap pour annuler");
         next_frame().await;
@@ -104,9 +96,8 @@ pub async fn attendre_un_invite(fond: &mut Fond, decor: &Decor<'_>, partie: &mut
 }
 
 /// Écran de l'invité : on tape l'adresse de l'hôte, puis on attend sa réponse.
-/// Renvoie une erreur (la fin à donner au menu) si on annule.
 pub async fn rejoindre(fond: &mut Fond, decor: &Decor<'_>, partie: &mut Partie) -> Result<Invite, Fin> {
-    while get_char_pressed().is_some() {} // on oublie les touches tapées dans le menu
+    while get_char_pressed().is_some() {}
     let mut adresse = String::new();
     let mut message = String::new();
     let mut temps = 0.0;
@@ -125,7 +116,6 @@ pub async fn rejoindre(fond: &mut Fond, decor: &Decor<'_>, partie: &mut Partie) 
         depuis_bonjour += dt;
 
         if let Some(mut en_attente) = invite.take() {
-            // les nouvelles du tout début ne sont pas montrées : la partie n'est pas encore à l'écran
             match en_attente.recevoir(partie, &mut Vec::new()) {
                 Ok(true) => return Ok(en_attente),
                 Ok(false) if depuis_bonjour > PATIENCE => message = String::from("L'hôte ne répond pas."),
@@ -133,7 +123,6 @@ pub async fn rejoindre(fond: &mut Fond, decor: &Decor<'_>, partie: &mut Partie) 
                 Err(erreur) => message = erreur,
             }
         } else if connexion_demandee {
-            // « Connexion... » est déjà à l'écran : on peut attendre quelques secondes ici
             connexion_demandee = false;
             match Connexion::rejoindre(&adresse).and_then(|connexion| Invite::dire_bonjour(connexion, partie)) {
                 Ok(nouveau) => {
@@ -145,7 +134,6 @@ pub async fn rejoindre(fond: &mut Fond, decor: &Decor<'_>, partie: &mut Partie) 
         } else {
             taper_l_adresse(&mut adresse);
             if is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::KpEnter) {
-                // rien de tapé : on essaie sur cet ordinateur
                 if adresse.is_empty() {
                     adresse = String::from("127.0.0.1");
                 }
@@ -157,11 +145,11 @@ pub async fn rejoindre(fond: &mut Fond, decor: &Decor<'_>, partie: &mut Partie) 
         fond.dessiner(decor, dt);
         dessiner_titre("Rejoindre un jeu");
         dessiner_cadre();
-        ecrire_au_milieu("Tape l'adresse affichée chez l'hôte :", 320.0, 28, BLANC);
+        ecrire_au_milieu("Tape l'adresse affichée chez l'hôte :", 320.0, 28, WHITE);
         dessiner_champ(&adresse, temps);
-        ecrire_au_milieu("Vous devez être sur le même réseau (même Wi-Fi ou même partage de connexion).", 450.0, 22, BLANC);
+        ecrire_au_milieu(CONSEIL_RESEAU, 450.0, 22, WHITE);
         if connexion_demandee || invite.is_some() {
-            ecrire_au_milieu("Connexion...", 510.0, 26, BLANC);
+            ecrire_au_milieu("Connexion...", 510.0, 26, WHITE);
         } else {
             ecrire_au_milieu(&message, 510.0, 22, DORE);
         }
@@ -183,7 +171,6 @@ fn taper_l_adresse(adresse: &mut String) {
         nouveau = clipboard_get().unwrap_or_default();
     }
     for lettre in nouveau.chars() {
-        // une adresse : des chiffres et des points, ou un nom d'ordinateur
         if adresse.len() < LONGUEUR_ADRESSE && (lettre.is_ascii_alphanumeric() || lettre == '.' || lettre == '-') {
             adresse.push(lettre);
         }
@@ -202,5 +189,5 @@ fn dessiner_champ(adresse: &str, temps: f32) {
     rectangle_arrondi(x + 3.0, y + 3.0, largeur - 6.0, hauteur - 6.0, 10.0, rgb(40, 30, 46));
     let curseur = if ((temps * 2.0) as usize).is_multiple_of(2) { "|" } else { "" };
     let l = measure_text(adresse, None, 34, 1.0).width;
-    texte_ombre(&format!("{}{}", adresse, curseur), (screen_width() - l) / 2.0, y + 40.0, 34.0, BLANC);
+    texte_ombre(&format!("{}{}", adresse, curseur), (screen_width() - l) / 2.0, y + 40.0, 34.0, WHITE);
 }

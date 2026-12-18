@@ -1,29 +1,23 @@
-//! Animaux de la carte : un prédateur agressif par biome, les autres passifs.
-
 use crate::arsenal::competences::Competences;
 use crate::mode_de_jeu::deplacement::Position;
 use crate::monde::biomes::Biome;
+use crate::personnages::entite::{Ennemi, Entite};
 
-/// Toutes les espèces d'animaux, rangées par biome.
 pub enum Espece {
-    // Forêt
     Cheval,
     Vache,
     Cochon,
     Loup,
     Mouton,
-    // Désert
     Elephant,
     Lion,
     Girafe,
     Zebre,
-    // Mer
     Dauphin,
     CrabeGeant,
     Baleine,
     Poisson,
     Requin,
-    // Montagne
     Cerf,
     Ours,
     Pingouin,
@@ -71,27 +65,12 @@ impl Espece {
         }
     }
 
-    /// Indique si l'animal attaque le héros (un prédateur par biome).
-    /// Seuls ces animaux se combattent : les autres ne peuvent pas être attaqués.
-    pub fn est_agressif(&self) -> bool {
-        match self {
-            Espece::Loup | Espece::Lion | Espece::Requin | Espece::Ours => true,
-            _ => false,
-        }
-    }
-
     /// Indique si le héros peut monter l'animal.
     pub fn est_chevauchable(&self) -> bool {
-        match self {
-            Espece::Loup | Espece::Lion | Espece::Poisson | Espece::Requin | Espece::Pingouin => {
-                false
-            }
-            _ => true,
-        }
+        !matches!(self, Espece::Loup | Espece::Lion | Espece::Poisson | Espece::Requin | Espece::Pingouin)
     }
 
-    /// Expérience gagnée par le héros en battant l'animal.
-    /// "None" pour un animal passif, qui ne se combat pas.
+    /// Expérience gagnée par le héros en battant l'animal. "None" pour un animal passif, qui ne se combat pas.
     pub fn xp(&self) -> Option<u32> {
         match self {
             Espece::Loup => Some(20),
@@ -102,10 +81,8 @@ impl Espece {
         }
     }
 
-    /// Statistiques de combat de l'espèce.
-    /// "None" pour un animal passif, qui ne se combat pas.
+    /// Statistiques de combat de l'espèce. "None" pour un animal passif, qui ne se combat pas.
     pub fn competences(&self) -> Option<Competences> {
-        // (pv, force, defense, vitesse d'attaque)
         let (pv, force, defense, vitesse_attaque) = match self {
             Espece::Loup => (60.0, 50, 5, 80),
             Espece::Ours => (120.0, 90, 10, 90),
@@ -126,13 +103,10 @@ impl Espece {
     }
 }
 
-/// Un animal présent sur la carte.
 pub struct Animal {
     pub espece: Espece,
     pub position: Position,
-    /// Statistiques de combat : "None" pour un animal passif.
     pub competences: Option<Competences>,
-    /// Secondes avant sa prochaine attaque (voir `combat.rs`).
     pub recharge: f32,
 }
 
@@ -147,9 +121,33 @@ impl Animal {
             recharge: 0.0,
         }
     }
+}
 
-    /// Expérience gagnée en battant l'animal ("None" s'il est passif).
-    pub fn xp(&self) -> Option<u32> {
-        self.espece.xp()
+impl Entite for Animal {
+    /// Le nom à afficher.
+    fn nom(&self) -> &str {
+        self.espece.nom()
+    }
+
+    /// La case où il se trouve.
+    fn position(&self) -> Position {
+        self.position
+    }
+
+    /// Ses stats de combat.
+    fn competences(&self) -> Option<&Competences> {
+        self.competences.as_ref()
+    }
+
+    /// Ses stats de combat, pour les modifier.
+    fn competences_mut(&mut self) -> Option<&mut Competences> {
+        self.competences.as_mut()
+    }
+}
+
+impl Ennemi for Animal {
+    /// L'expérience gagnée en le battant (0 s'il est passif).
+    fn xp(&self) -> u32 {
+        self.espece.xp().unwrap_or(0)
     }
 }

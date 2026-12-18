@@ -1,8 +1,3 @@
-//! L'écran titre et le choix du héros, devant des morceaux de la carte floutés.
-//!
-//! Ce fichier est un sous-module de `graphique` : il peut utiliser ses fonctions
-//! de dessin même si elles ne sont pas `pub`.
-
 use macroquad::camera::{set_camera, set_default_camera, Camera2D};
 use macroquad::color::{Color, WHITE};
 use macroquad::input::{is_key_pressed, is_mouse_button_pressed, is_quit_requested, mouse_position, KeyCode, MouseButton};
@@ -21,8 +16,6 @@ use super::{
 use crate::fonctionnement::sauvegarde;
 use crate::mode_de_jeu::parties::{Partie, Personnage, PERSONNAGES};
 
-/// Les endroits de la carte montrés derrière le menu, l'un après l'autre (centre de la vue, en cases) :
-/// Corné, Soulaire, la tour de Dimitri, la citadelle de l'ESEO, le désert, le port, la montagne.
 const VUES: [(f32, f32); 7] = [
     (63.0, 106.0),
     (218.0, 88.0),
@@ -32,9 +25,7 @@ const VUES: [(f32, f32); 7] = [
     (358.0, 148.0),
     (294.0, 62.0),
 ];
-/// Temps passé sur chaque endroit, en secondes.
 const DUREE_VUE: f32 = 7.0;
-/// Le décor est dessiné ce nombre de fois plus petit, puis agrandi en lissant : c'est le flou.
 const FLOU: f32 = 8.0;
 
 const BOUTONS: [&str; 3] = ["Jeu solo", "Créer un jeu", "Rejoindre un jeu"];
@@ -48,14 +39,13 @@ fn couleur(personnage: Personnage) -> Color {
     }
 }
 
-/// Le décor du menu : une petite image où l'on dessine la carte, et le temps qui passe.
 pub struct Fond {
     cible: RenderTarget,
-    /// Pour dessiner les objets et les animaux (sans héros : il est placé hors de la carte).
     affichage: Affichage,
 }
 
 impl Fond {
+    /// Le fond du menu : des morceaux de la carte.
     pub fn nouveau(vitrine: &Partie) -> Fond {
         let cible = render_target((screen_width() / FLOU) as u32, (screen_height() / FLOU) as u32);
         cible.texture.set_filter(FilterMode::Linear);
@@ -71,9 +61,8 @@ impl Fond {
         self.affichage.temps += dt;
         let temps = self.affichage.temps;
         let numero = (temps / DUREE_VUE) as usize % VUES.len();
-        let avance = (temps % DUREE_VUE) / DUREE_VUE; // de 0 à 1 pendant chaque vue
+        let avance = (temps % DUREE_VUE) / DUREE_VUE;
         let (cx, cy) = VUES[numero];
-        // la caméra glisse doucement vers la droite
         let camera = (
             (cx - VUE_LARGEUR as f32 / 2.0 - 2.0 + 4.0 * avance).clamp(0.0, (vitrine.carte.largeur() as i32 - VUE_LARGEUR) as f32),
             (cy - VUE_HAUTEUR as f32 / 2.0).clamp(0.0, (vitrine.carte.hauteur() as i32 - VUE_HAUTEUR) as f32),
@@ -81,7 +70,6 @@ impl Fond {
 
         let largeur = screen_width();
         let hauteur = screen_height();
-        // 1. on dessine la carte dans la petite image
         let mut camera_reduite = Camera2D::from_display_rect(Rect::new(0.0, 0.0, largeur, hauteur));
         camera_reduite.render_target = Some(self.cible.clone());
         set_camera(&camera_reduite);
@@ -90,11 +78,9 @@ impl Fond {
         dessiner_objets_et_personnages(vitrine, plan, tuiles, camera, &self.affichage);
         set_default_camera();
 
-        // 2. on l'agrandit sur tout l'écran : le lissage la rend floue
         let params = DrawTextureParams { dest_size: Some(vec2(largeur, hauteur)), flip_y: true, ..Default::default() };
         draw_texture_ex(&self.cible.texture, 0.0, 0.0, WHITE, params);
 
-        // 3. un voile sombre, plus noir au moment de changer d'endroit
         let secondes = avance * DUREE_VUE;
         let fondu = 1.0 - (secondes / 0.8).min((DUREE_VUE - secondes) / 0.8).min(1.0);
         draw_rectangle(0.0, 0.0, largeur, hauteur, Color::new(0.05, 0.03, 0.09, 0.45 + 0.55 * fondu));
@@ -102,13 +88,11 @@ impl Fond {
     }
 }
 
-/// Les deux écrans du menu.
 enum Ecran {
     Titre,
     ChoixHeros,
 }
 
-/// Ce que le joueur veut faire, dans l'ordre des boutons de l'écran titre.
 #[derive(Clone, Copy)]
 pub enum Mode {
     Solo,
@@ -119,14 +103,11 @@ pub enum Mode {
 const MODES: [Mode; 3] = [Mode::Solo, Mode::Creer, Mode::Rejoindre];
 
 /// Affiche le menu jusqu'à ce que le joueur choisisse un mode de jeu et un héros.
-/// `message` : ce qu'il faut lui dire en arrivant (une connexion perdue, par exemple).
-///
-/// Renvoie `None` si le joueur quitte le jeu (Échap sur l'écran titre, ou fermeture de la fenêtre).
 pub async fn choisir(fond: &mut Fond, decor: &Decor<'_>, message: &str) -> Option<(Mode, Personnage)> {
     let tuiles = decor.tuiles;
     let mut ecran = Ecran::Titre;
     let mut bouton = 0;
-    let mut heros = 2; // Martin, au milieu de l'écran
+    let mut heros = 2;
     let mut niveaux = [None; 3];
 
     loop {
@@ -152,7 +133,6 @@ pub async fn choisir(fond: &mut Fond, decor: &Decor<'_>, message: &str) -> Optio
                 }
                 let clic = is_mouse_button_pressed(MouseButton::Left) && sous_la_souris(&zones).is_some();
                 if clic || is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::Space) {
-                    // on lit les sauvegardes une fois, en entrant dans l'écran de choix
                     for (i, personnage) in PERSONNAGES.iter().enumerate() {
                         niveaux[i] = sauvegarde::niveau_enregistre(*personnage);
                     }
@@ -276,7 +256,6 @@ fn dessiner_bouton(zone: Rect, texte: &str, choisi: bool) {
 
 /// La carte d'un héros : son sprite qui marche, son nom, son titre, son départ et sa progression.
 fn dessiner_carte(tuiles: &Tuiles, personnage: Personnage, niveau: Option<u32>, zone: Rect, choisi: bool, temps: f32) {
-    // la carte choisie se soulève un peu
     let y = if choisi { zone.y - 12.0 } else { zone.y };
     let bord = if choisi { rgb(232, 190, 80) } else { rgb(120, 96, 80) };
     rectangle_arrondi(zone.x, y + 8.0, zone.w, zone.h, 14.0, Color::new(0.0, 0.0, 0.0, 0.45));
@@ -284,7 +263,6 @@ fn dessiner_carte(tuiles: &Tuiles, personnage: Personnage, niveau: Option<u32>, 
     rectangle_arrondi(zone.x + 4.0, y + 4.0, zone.w - 8.0, zone.h - 8.0, 11.0, rgb(250, 244, 228));
     draw_rectangle(zone.x + 14.0, y + 4.0, zone.w - 28.0, 8.0, couleur(personnage));
 
-    // le héros sur un carré d'herbe : il marche quand sa carte est choisie
     let herbe = Rect::new(zone.x + 18.0, y + 24.0, zone.w - 36.0, 200.0);
     rectangle_arrondi(herbe.x, herbe.y, herbe.w, herbe.h, 10.0, rgb(120, 192, 88));
     let pas = if choisi { ((temps * 6.0) as usize) % 4 } else { 0 };
@@ -307,7 +285,7 @@ fn dessiner_carte(tuiles: &Tuiles, personnage: Personnage, niveau: Option<u32>, 
     texte_ombre(&progression, centrer(&progression, 26), y + 356.0, 26.0, couleur_progression);
 }
 
-/// « la tour de Dimitri » devient « La tour de Dimitri ».
+/// « la forêt » devient « La forêt ».
 fn premiere_majuscule(texte: &str) -> String {
     let mut resultat = String::new();
     for (i, lettre) in texte.chars().enumerate() {

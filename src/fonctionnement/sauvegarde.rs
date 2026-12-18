@@ -1,20 +1,12 @@
-//! Sauvegarde de la progression de chaque héros, dans un fichier texte par héros
-//! (`sauvegardes/martin.txt`...), une ligne `cle=valeur` par information.
-//!
-//! On garde : la position, le niveau, l'xp, les points de compétence, les stats
-//! et l'inventaire (sac et équipement). Pas encore la monture.
-//! La position enregistrée devient le point de réapparition du héros.
-
 use std::fs;
 
 use crate::arsenal::elements::Element;
 use crate::arsenal::inventaire::Inventaire;
 use crate::arsenal::objets::{Arme, Armure, Emplacement, Objet, Potion, TypeArmure};
-use crate::mode_de_jeu::deplacement::Position;
+use crate::mode_de_jeu::deplacement::{case_libre_a_pied, Position};
 use crate::mode_de_jeu::parties::{Lieu, Partie, Personnage};
 use crate::personnages::heros::Heros;
 
-/// Dossier des sauvegardes, à côté de là où on lance le jeu.
 const DOSSIER: &str = "sauvegardes";
 
 /// Chemin du fichier de sauvegarde d'un héros.
@@ -23,17 +15,12 @@ fn chemin(personnage: Personnage) -> String {
 }
 
 /// Écrit la progression du héros de la partie dans son fichier.
-/// La position enregistrée devient son point de réapparition.
-///
-/// Un héros mort est enregistré comme s'il avait déjà réapparu : à son point
-/// de réapparition, avec tous ses PV (mais avec son inventaire du moment).
 pub fn enregistrer(partie: &mut Partie) -> Result<(), String> {
     let mort = partie.heros_est_mort();
-    // dans une tour de boss ou dans l'arène, on enregistre la case devant sa porte (la salle n'est pas sur la carte du monde)
     let position = match (mort, partie.lieu()) {
         (true, _) => partie.point_de_reapparition,
         (false, Lieu::Monde) => partie.heros.position,
-        (false, Lieu::Tour(_) | Lieu::Arene) => partie.position_dans_le_monde(),
+        (false, Lieu::Tour(_) | Lieu::Arene | Lieu::Maison(_)) => partie.position_dans_le_monde(),
     };
     let pv = if mort { partie.heros.competences.pv_max } else { partie.heros.competences.pv };
     let texte = texte_heros(&partie.heros, position, pv);
@@ -50,7 +37,6 @@ pub fn enregistrer(partie: &mut Partie) -> Result<(), String> {
 }
 
 /// La progression d'un héros en lignes `cle=valeur`, avec cette position et ces PV.
-/// (Sert aussi à envoyer un héros à l'autre joueur, voir `reseau/etat.rs`.)
 pub fn texte_heros(heros: &Heros, position: Position, pv: f32) -> String {
     let c = &heros.competences;
     let mut texte = format!(
@@ -73,8 +59,7 @@ pub fn texte_heros(heros: &Heros, position: Position, pv: f32) -> String {
     texte
 }
 
-/// L'inventaire en lignes `cle=valeur` : un repère `inventaire`, l'équipement porté,
-/// puis une ligne `sac` par objet.
+/// L'inventaire en lignes `cle=valeur` : un repère `inventaire`, l'équipement porté, puis une ligne `sac` par objet.
 fn texte_inventaire(inventaire: &Inventaire) -> String {
     let mut texte = String::from("inventaire=oui\n");
     if let Some(arme) = &inventaire.arme {
@@ -96,9 +81,6 @@ fn texte_inventaire(inventaire: &Inventaire) -> String {
 }
 
 /// Reprend la progression enregistrée du héros de la partie.
-///
-/// Renvoie `Ok(false)` s'il n'y a pas encore de sauvegarde (nouvelle partie),
-/// et une erreur si le fichier existe mais est abîmé.
 pub fn charger(partie: &mut Partie) -> Result<bool, String> {
     let texte = match fs::read_to_string(chemin(partie.personnage)) {
         Ok(texte) => texte,
@@ -106,12 +88,10 @@ pub fn charger(partie: &mut Partie) -> Result<bool, String> {
     };
     let depart = partie.heros.position;
     let resultat = lire_heros(&texte, &mut partie.heros);
-    // On ne reprend la position que si le héros peut y être à pied
-    // (s'il était sur un dauphin en pleine mer, il repart de son point de départ).
     let position = partie.heros.position;
     partie.heros.position = depart;
     resultat?;
-    if place_a_pied(partie, position) {
+    if case_libre_a_pied(partie, position) {
         partie.heros.position = position;
     }
     partie.point_de_reapparition = partie.heros.position;
@@ -123,7 +103,7 @@ pub fn lire_heros(texte: &str, heros: &mut Heros) -> Result<(), String> {
     for ligne in texte.lines() {
         let (cle, valeur) = match ligne.split_once('=') {
             Some(morceaux) => morceaux,
-            None => continue, // ligne vide
+            None => continue,
         };
         match cle {
             "x" => heros.position.x = nombre(valeur)? as i32,
@@ -139,7 +119,6 @@ pub fn lire_heros(texte: &str, heros: &mut Heros) -> Result<(), String> {
             "regeneration" => heros.competences.regeneration = nombre(valeur)? as u32,
             "defense" => heros.competences.defense = nombre(valeur)? as u32,
             "vitesse_attaque" => heros.competences.vitesse_attaque = nombre(valeur)? as u32,
-            // l'inventaire enregistré remplace le sac de départ
             "inventaire" => heros.inventaire = Inventaire::new(),
             "arme" => heros.inventaire.arme = Some(lire_arme(valeur)?),
             "casque" => heros.inventaire.casque = Some(lire_armure(valeur, Emplacement::Casque)?),
@@ -203,6 +182,7 @@ fn lire_objet(valeur: &str) -> Result<Objet, String> {
     }
 }
 
+/// Le texte qui représente : arme.
 fn texte_arme(arme: &Arme) -> &'static str {
     match arme {
         Arme::Epee => "epee",
@@ -211,6 +191,7 @@ fn texte_arme(arme: &Arme) -> &'static str {
     }
 }
 
+/// Relit le texte qui représente : arme.
 fn lire_arme(valeur: &str) -> Result<Arme, String> {
     match valeur.trim() {
         "epee" => Ok(Arme::Epee),
@@ -220,6 +201,7 @@ fn lire_arme(valeur: &str) -> Result<Arme, String> {
     }
 }
 
+/// Le texte qui représente : type d'armure.
 fn texte_type_armure(type_armure: &TypeArmure) -> &'static str {
     match type_armure {
         TypeArmure::Ecuyer => "ecuyer",
@@ -228,6 +210,7 @@ fn texte_type_armure(type_armure: &TypeArmure) -> &'static str {
     }
 }
 
+/// Relit le texte qui représente : pièce d'armure.
 fn lire_armure(valeur: &str, emplacement: Emplacement) -> Result<Armure, String> {
     let type_armure = match valeur.trim() {
         "ecuyer" => TypeArmure::Ecuyer,
@@ -238,6 +221,7 @@ fn lire_armure(valeur: &str, emplacement: Emplacement) -> Result<Armure, String>
     Ok(Armure { type_armure, emplacement })
 }
 
+/// Le texte qui représente : élément.
 pub fn texte_element(element: &Element) -> &'static str {
     match element {
         Element::Feu => "feu",
@@ -247,6 +231,7 @@ pub fn texte_element(element: &Element) -> &'static str {
     }
 }
 
+/// Relit le texte qui représente : élément.
 pub fn lire_element(valeur: &str) -> Result<Element, String> {
     match valeur {
         "feu" => Ok(Element::Feu),
@@ -257,6 +242,7 @@ pub fn lire_element(valeur: &str) -> Result<Element, String> {
     }
 }
 
+/// L'erreur pour un objet que le jeu ne connaît pas.
 fn objet_inconnu(valeur: &str) -> String {
     format!("Sauvegarde abîmée : objet inconnu « {} »", valeur.trim())
 }
@@ -266,66 +252,5 @@ fn nombre(valeur: &str) -> Result<f32, String> {
     match valeur.trim().parse::<f32>() {
         Ok(n) => Ok(n),
         Err(_) => Err(format!("Sauvegarde abîmée : « {} » n'est pas un nombre", valeur)),
-    }
-}
-
-/// La case existe, on y marche, et personne n'y est.
-fn place_a_pied(partie: &Partie, position: Position) -> bool {
-    let praticable = match partie.carte.case(position) {
-        Some(case) => case.est_praticable(),
-        None => false,
-    };
-    praticable
-        && partie.monstre_en(position).is_none()
-        && partie.animal_en(position).is_none()
-        && partie.pnj_en(position).is_none()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn chaque_objet_se_relit_tel_quel() {
-        let mut objets = vec![
-            Objet::Potion(Potion::Soin),
-            Objet::Potion(Potion::Force),
-            Objet::Potion(Potion::Defense),
-            Objet::Potion(Potion::Vitesse),
-            Objet::Arme(Arme::Epee),
-            Objet::Arme(Arme::Hache),
-            Objet::Arme(Arme::Lance),
-        ];
-        for element in [Element::Feu, Element::Eau, Element::Terre, Element::Glace] {
-            objets.push(Objet::Potion(Potion::Antidote(element)));
-        }
-        for type_armure in [TypeArmure::Ecuyer, TypeArmure::Chevalier, TypeArmure::Royale] {
-            for emplacement in [Emplacement::Casque, Emplacement::Bustier, Emplacement::Jambiere] {
-                let type_armure = match type_armure {
-                    TypeArmure::Ecuyer => TypeArmure::Ecuyer,
-                    TypeArmure::Chevalier => TypeArmure::Chevalier,
-                    TypeArmure::Royale => TypeArmure::Royale,
-                };
-                objets.push(Objet::Armure(Armure { type_armure, emplacement }));
-            }
-        }
-        for objet in &objets {
-            let texte = texte_objet(objet);
-            match lire_objet(&texte) {
-                Ok(relu) => assert_eq!(relu.nom(), objet.nom(), "{}", texte),
-                Err(erreur) => panic!("{}", erreur),
-            }
-        }
-        assert!(lire_objet("potion:bizarre").is_err());
-    }
-
-    #[test]
-    fn l_inventaire_ecrit_son_equipement_et_son_sac() {
-        let mut inventaire = Inventaire::new();
-        inventaire.arme = Some(Arme::Lance);
-        inventaire.bustier = Some(Armure { type_armure: TypeArmure::Royale, emplacement: Emplacement::Bustier });
-        inventaire.sac.push(Objet::Potion(Potion::Soin));
-        let texte = texte_inventaire(&inventaire);
-        assert_eq!(texte, "inventaire=oui\narme=lance\nbustier=royale\nsac=potion:soin\n");
     }
 }

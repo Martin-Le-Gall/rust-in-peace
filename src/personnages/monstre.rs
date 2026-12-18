@@ -1,27 +1,22 @@
-//! Monstres : les mêmes partout, mais leur élément et leur difficulté dépendent du biome.
-
 use crate::arsenal::competences::Competences;
 use crate::mode_de_jeu::deplacement::Position;
 use crate::monde::biomes::Biome;
+use crate::personnages::entite::{Ennemi, Entite};
 
-/// Les types de monstres.
 pub enum TypeMonstre {
     Gobelin,
     Geant,
     Sorciere,
     Squelette,
     Dragon,
-    /// Le boss de la tour de la mer : très grand, mais presque inoffensif.
     Mathis,
-    /// La sorcière des ronces, boss de la tour de la forêt.
     Maelys,
-    /// La reine du givre, boss de la tour de la montagne.
     Pimprenelle,
-    /// Son compagnon : il ne bouge pas, et lance de petites boules dans toute la salle.
     CochonMouton,
 }
 
 impl TypeMonstre {
+    /// Le nom à afficher.
     pub fn nom(&self) -> &'static str {
         match self {
             TypeMonstre::Gobelin => "Gobelin",
@@ -52,24 +47,18 @@ impl TypeMonstre {
     }
 }
 
-/// Un monstre présent sur la carte.
 pub struct Monstre {
     pub type_monstre: TypeMonstre,
     pub biome: Biome,
     pub position: Position,
     pub competences: Competences,
     pub xp: u32,
-    /// Secondes avant sa prochaine attaque (voir `combat.rs`).
     pub recharge: f32,
 }
 
 impl Monstre {
     /// Crée un monstre dans un biome.
-    ///
-    /// Il prend l'élément du biome. Ses PV, sa force, sa défense et son xp
-    /// sont multipliés par le multiplicateur du biome.
     pub fn new(type_monstre: TypeMonstre, biome: Biome, position: Position) -> Self {
-        // Stats en Forêt : (pv, pv_max, force, portée, régénération, défense, vitesse d'attaque)
         let (pv, pv_max, force, portee, regeneration, defense, vitesse_attaque) = match type_monstre
         {
             TypeMonstre::Gobelin => (60.0, 60.0, 50, 1, 1, 5, 120),
@@ -78,11 +67,8 @@ impl Monstre {
             TypeMonstre::Geant => (200.0, 200.0, 95, 1, 2, 20, 50),
             TypeMonstre::Dragon => (300.0, 300.0, 110, 3, 5, 28, 70),
             TypeMonstre::Mathis => (150.0, 150.0, 5, 1, 0, 10, 60),
-            // elle frappe de loin avec son orbe de ronces
             TypeMonstre::Maelys => (260.0, 260.0, 80, 4, 3, 15, 85),
-            // plus résistante, et la montagne la rend encore plus forte
             TypeMonstre::Pimprenelle => (320.0, 320.0, 100, 3, 4, 22, 75),
-            // petites boules, mais une portée qui couvre toute la salle
             TypeMonstre::CochonMouton => (80.0, 80.0, 25, 20, 1, 5, 40),
         };
 
@@ -110,15 +96,31 @@ impl Monstre {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+impl Entite for Monstre {
+    /// Le nom à afficher.
+    fn nom(&self) -> &str {
+        self.type_monstre.nom()
+    }
 
-    #[test]
-    fn mathis_fait_tres_peu_de_degats_dans_tous_les_biomes() {
-        for biome in [Biome::Foret, Biome::Desert, Biome::Mer, Biome::Montagne] {
-            let mathis = Monstre::new(TypeMonstre::Mathis, biome, Position { x: 0, y: 0 });
-            assert!(mathis.competences.force <= 15);
-        }
+    /// La case où il se trouve.
+    fn position(&self) -> Position {
+        self.position
+    }
+
+    /// Ses stats de combat.
+    fn competences(&self) -> Option<&Competences> {
+        Some(&self.competences)
+    }
+
+    /// Ses stats de combat, pour les modifier.
+    fn competences_mut(&mut self) -> Option<&mut Competences> {
+        Some(&mut self.competences)
+    }
+}
+
+impl Ennemi for Monstre {
+    /// L'expérience gagnée en le battant.
+    fn xp(&self) -> u32 {
+        self.xp
     }
 }

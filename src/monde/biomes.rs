@@ -1,8 +1,5 @@
-//! Biomes de la carte : chacun a son élément et sa difficulté.
-
 use crate::arsenal::elements::Element;
 
-/// Les quatre biomes de la carte.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Biome {
     Foret,
@@ -12,6 +9,7 @@ pub enum Biome {
 }
 
 impl Biome {
+    /// Le nom à afficher.
     pub fn nom(&self) -> &'static str {
         match self {
             Biome::Foret => "Forêt",
@@ -41,8 +39,7 @@ impl Biome {
         }
     }
 
-    /// Multiplicateur appliqué aux stats et à l'xp des monstres du biome :
-    /// x1 en Forêt, puis +0.25 par niveau de difficulté.
+    /// Multiplicateur appliqué aux stats et à l'xp des monstres du biome.
     pub fn multiplicateur(&self) -> f32 {
         1.0 + 0.25 * (self.difficulte() - 1) as f32
     }

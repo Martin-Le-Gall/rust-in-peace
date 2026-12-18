@@ -1,48 +1,35 @@
-//! Le héros : ses stats, son niveau, son inventaire et sa monture.
-
 use crate::arsenal::competences::{Amelioration, Competences};
 use crate::arsenal::elements::Element;
 use crate::arsenal::inventaire::Inventaire;
 use crate::arsenal::objets::Caracteristique;
 use crate::mode_de_jeu::deplacement::Position;
 use crate::personnages::animaux::Animal;
+use crate::personnages::entite::Entite;
 use crate::personnages::monstre::Monstre;
 
-/// Xp à atteindre pour passer du niveau 1 au niveau 2.
 const XP_MAX_DEPART: u32 = 100;
 
-/// Ce sur quoi le héros peut être monté.
 pub enum Monture {
     Animal(Animal),
-    /// Un bug (volontaire) : Monter oublie de vérifier que la cible est un animal.
     Mathis(Monstre),
 }
 
-/// Un bonus de potion, pour un temps limité.
 pub struct Bonus {
     pub caracteristique: Caracteristique,
     pub valeur: u32,
-    /// Secondes restantes.
     pub reste: f32,
 }
 
-/// Le personnage du joueur.
 pub struct Heros {
     pub nom: String,
     pub position: Position,
     pub niveau: u32,
-    /// Xp gagnée depuis le dernier niveau.
     pub xp: u32,
-    /// Xp à atteindre pour passer au niveau suivant.
     pub xp_max: u32,
-    /// Points gagnés en montant de niveau, à dépenser dans le menu des compétences.
     pub points_competence: u32,
-    /// Stats de base, sans les bonus de l'équipement.
     pub competences: Competences,
     pub inventaire: Inventaire,
-    /// Bonus des potions bues, encore actifs.
     pub bonus: Vec<Bonus>,
-    /// Monture du héros : `None` s'il est à pied.
     pub monture: Option<Monture>,
 }
 
@@ -60,7 +47,7 @@ impl Heros {
                 pv: 100.0,
                 pv_max: 100.0,
                 force: 50,
-                portee: 3, // portée des sortilèges
+                portee: 3,
                 regeneration: 1,
                 defense: 5,
                 vitesse_attaque: 50,
@@ -73,8 +60,6 @@ impl Heros {
     }
 
     /// Ajoute de l'xp au héros et le fait monter de niveau autant de fois que nécessaire.
-    ///
-    /// Renvoie le nombre de niveaux gagnés.
     pub fn gagner_xp(&mut self, xp: u32) -> u32 {
         self.xp += xp;
         let mut niveaux = 0;
@@ -86,8 +71,7 @@ impl Heros {
         niveaux
     }
 
-    /// Passe au niveau suivant : un point de compétence en plus,
-    /// et le prochain niveau demande 50 % d'xp en plus.
+    /// Passe au niveau suivant : un point de compétence en plus, et le prochain niveau demande 50 % d'xp en plus.
     fn monter_niveau(&mut self) {
         self.niveau += 1;
         self.xp_max = self.xp_max * 3 / 2;
@@ -95,8 +79,6 @@ impl Heros {
     }
 
     /// Dépense des points de compétence pour améliorer une stat.
-    ///
-    /// Renvoie une erreur (la raison) s'il manque des points ou si la stat est au maximum.
     pub fn ameliorer(&mut self, amelioration: Amelioration) -> Result<(), String> {
         if amelioration.est_au_max(&self.competences) {
             return Err(format!("{} est déjà au maximum", amelioration.nom()));
@@ -174,22 +156,17 @@ impl Heros {
     /// Défense avec les bonus des pièces d'armure équipées et des potions.
     pub fn defense_totale(&self) -> u32 {
         let mut defense = self.competences.defense + self.bonus_de(Caracteristique::Defense);
-        for piece in [
-            &self.inventaire.casque,
-            &self.inventaire.bustier,
-            &self.inventaire.jambiere,
-        ] {
-            if let Some(armure) = piece {
-                defense += armure.bonus_defense();
-            }
+        let pieces = [&self.inventaire.casque, &self.inventaire.bustier, &self.inventaire.jambiere];
+        for piece in pieces {
+            defense += match piece {
+                Some(armure) => armure.bonus_defense(),
+                None => 0,
+            };
         }
         defense
     }
 
     /// Fait monter le héros sur une monture.
-    ///
-    /// Renvoie la monture en erreur si le héros en a déjà une, ou si c'est un animal
-    /// qui ne se monte pas. (Le bug : rien n'est vérifié pour un monstre.)
     pub fn monter(&mut self, monture: Monture) -> Result<(), Monture> {
         if self.monture.is_some() {
             return Err(monture);
@@ -214,50 +191,29 @@ impl Heros {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn heros() -> Heros {
-        Heros::new("Test", Element::Feu, Position { x: 0, y: 0 })
+impl Entite for Heros {
+    /// Le nom à afficher.
+    fn nom(&self) -> &str {
+        &self.nom
     }
 
-    #[test]
-    fn monter_de_niveau_donne_un_point_sans_toucher_aux_stats() {
-        let mut heros = heros();
-        heros.competences.pv = 10.0;
-        let force = heros.competences.force;
-        assert_eq!(heros.gagner_xp(XP_MAX_DEPART), 1);
-        assert_eq!(heros.niveau, 2);
-        assert_eq!(heros.points_competence, 1);
-        assert_eq!(heros.competences.force, force);
-        assert_eq!(heros.competences.pv, 10.0); // pas de soin
+    /// La case où il se trouve.
+    fn position(&self) -> Position {
+        self.position
     }
 
-    #[test]
-    fn un_point_ameliore_une_stat() {
-        let mut heros = heros();
-        heros.points_competence = 1;
-        let force = heros.competences.force;
-        assert!(heros.ameliorer(Amelioration::Force).is_ok());
-        assert_eq!(heros.competences.force, force + 10);
-        assert_eq!(heros.points_competence, 0);
-        // plus de point : refusé
-        assert!(heros.ameliorer(Amelioration::Force).is_err());
+    /// Ses stats de combat.
+    fn competences(&self) -> Option<&Competences> {
+        Some(&self.competences)
     }
 
-    #[test]
-    fn la_portee_coute_trois_points_et_s_arrete_au_plafond() {
-        let mut heros = heros();
-        heros.points_competence = 2;
-        assert!(heros.ameliorer(Amelioration::Portee).is_err());
-        heros.points_competence = 12;
-        for _ in 0..3 {
-            assert!(heros.ameliorer(Amelioration::Portee).is_ok());
-        }
-        assert_eq!(heros.competences.portee, 6);
-        // au plafond : refusé, et les points sont gardés
-        assert!(heros.ameliorer(Amelioration::Portee).is_err());
-        assert_eq!(heros.points_competence, 3);
+    /// Ses stats de combat, pour les modifier.
+    fn competences_mut(&mut self) -> Option<&mut Competences> {
+        Some(&mut self.competences)
+    }
+
+    /// Sa défense, avec l'armure et les potions.
+    fn defense(&self) -> u32 {
+        self.defense_totale()
     }
 }

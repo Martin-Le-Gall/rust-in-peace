@@ -1,13 +1,10 @@
-//! Textes montrés au joueur, communs au terminal et à la fenêtre graphique.
-
-use crate::mode_de_jeu::deplacement::Evenement;
+use crate::mode_de_jeu::deplacement::{Butin, Evenement};
 use crate::mode_de_jeu::parties::{Lieu, Partie};
 use crate::monde::carte::biome_en;
 use crate::monde::interieurs::{NOMS_DES_TOURS, NOM_ARENE};
 use crate::personnages::heros::Monture;
 use crate::personnages::monstre::TypeMonstre;
 
-/// Ce que Mathis répète en permanence.
 const CRI_DE_MATHIS: &str = "Mathis : Je suis grand !";
 
 /// Ce que dit un boss de tour quand on le croise (`None` pour un monstre ordinaire).
@@ -29,10 +26,10 @@ fn replique_de_boss(type_monstre: &TypeMonstre) -> Option<&'static str> {
 pub fn texte_evenement(evenement: &Evenement, partie: &Partie) -> String {
     match evenement {
         Evenement::ADeplace => String::new(),
-        Evenement::Bloque => String::new(), // on voit bien que le héros est bloqué
+        Evenement::Bloque => String::new(),
         Evenement::Discussion(nom, message) => format!("{} : « {} »", nom, message),
-        Evenement::EntreeMaison => String::from("Chez Dimitri. Ça sent la pizza froide et la vapoteuse à la mangue..."),
-        Evenement::SortieMaison => String::from("Tu ressors de la tour. Ah, l'air frais !"),
+        Evenement::EntreeMaison => String::from("Tu pousses la porte. Le feu crépite dans la cheminée, mais il n'y a personne."),
+        Evenement::SortieMaison => String::from("Tu ressors de la maison et tu refermes la porte."),
         Evenement::MontureALaPorte => String::from("Ta monture ne passe pas la porte : descends d'abord (F)."),
         Evenement::MatteoApparait => String::from("Tiens ? Matteo vient d'apparaître pas loin d'ici... Va voir ce qu'il fabrique !"),
         Evenement::Combat(index) => {
@@ -43,17 +40,19 @@ pub fn texte_evenement(evenement: &Evenement, partie: &Partie) -> String {
             }
         }
         Evenement::CombatBoss(replique) => {
-            // au contact, il frappe : on annonce l'attaque qu'il prépare
             match partie.boss.attaque_a(1) {
                 Some(attaque) => format!("{} (Il prépare son {} !)", replique, attaque.nom),
                 None => replique.clone(),
             }
         }
-        // le boss de la tour accueille le héros
-        Evenement::EntreeTour => match partie.monstres.first().and_then(|boss| replique_de_boss(&boss.type_monstre)) {
-            Some(replique) => String::from(replique),
-            None => String::from("La salle est vide… pour l'instant."),
-        },
+        Evenement::EntreeTour => {
+            if let Some(boss) = partie.monstres.first() {
+                if let Some(replique) = replique_de_boss(&boss.type_monstre) {
+                    return String::from(replique);
+                }
+            }
+            String::from("La salle est vide… pour l'instant.")
+        }
         Evenement::SortieTour => String::from("Tu ressors de la tour."),
         Evenement::EntreeArene => match partie.boss.repliques.first() {
             Some(replique) => replique.clone(),
@@ -66,23 +65,27 @@ pub fn texte_evenement(evenement: &Evenement, partie: &Partie) -> String {
             Some(Monture::Animal(animal)) => format!("Tu montes sur : {}.", animal.espece.nom()),
             Some(Monture::Mathis(_)) | None => String::new(),
         },
-        Evenement::DescenteMonture => String::new(), // on le voit à l'écran
-        // avec F, on ne tente de monter qu'à pied, et de descendre qu'en selle
+        Evenement::DescenteMonture => String::new(),
         Evenement::MonteeImpossible => String::from("Aucun animal à monter à côté de toi."),
         Evenement::DescenteImpossible => String::from("Impossible de descendre ici."),
         Evenement::PasPret | Evenement::SortLance | Evenement::CoupDansLeVide => String::new(),
         Evenement::Touche(nom, perte, _) => format!("Touché ! {} perd {:.0} PV.", nom, perte),
         Evenement::AnimalPassif(nom) => format!("{} n'a rien fait de mal : il ne prend aucun dégât.", nom),
-        Evenement::Vaincu(nom, xp, niveaux) => match niveaux {
-            0 => format!("{} est vaincu ! +{} xp.", nom, xp),
-            _ => format!(
-                "{} est vaincu ! +{} xp. Niveau {} ! Tu as {} point(s) de compétence (C).",
-                nom, xp, partie.heros.niveau, partie.heros.points_competence
-            ),
-        },
-        Evenement::EnnemiFrappe(..) => String::new(), // une animation, pas de texte
+        Evenement::Vaincu(nom, xp, niveaux, butin) => {
+            let mut texte = format!("{} est vaincu ! +{} xp.", nom, xp);
+            match butin {
+                Butin::Rien => {}
+                Butin::Gagne(objet) => texte += &format!(" Tu ramasses : {} !", objet),
+                Butin::SacPlein(objet) => texte += &format!(" Il laisse : {}, mais ton sac est plein.", objet),
+            }
+            if *niveaux > 0 {
+                texte += &format!(" Niveau {} ! Tu as {} point(s) de compétence (C).", partie.heros.niveau, partie.heros.points_competence);
+            }
+            texte
+        }
+        Evenement::EnnemiFrappe(..) => String::new(),
         Evenement::HerosBlesse(nom, perte) => format!("{} te frappe : -{:.0} PV.", nom, perte),
-        Evenement::ElementChoisi => String::new(), // l'affichage montre les éléments à part
+        Evenement::ElementChoisi => String::new(),
         Evenement::ObjetEquipe(nom) => format!("Tu t'équipes : {}.", nom),
         Evenement::ObjetRetire(nom) => format!("{} retourne dans ton sac.", nom),
         Evenement::PotionBue(nom) => format!("Tu bois : {}.", nom),
@@ -106,10 +109,11 @@ pub fn texte_position(partie: &Partie) -> String {
     match partie.lieu() {
         Lieu::Tour(numero) => return format!("Lieu : {}", NOMS_DES_TOURS[numero]),
         Lieu::Arene => return format!("Lieu : {}", NOM_ARENE),
+        Lieu::Maison(_) => {
+            let devant = partie.position_dans_le_monde();
+            return format!("Maison en ({}, {})", devant.x, devant.y);
+        }
         Lieu::Monde => {}
-    }
-    if partie.carte.est_interieur(position) {
-        return String::from("Lieu : chez Dimitri, dans la tour");
     }
     let biome = match biome_en(&partie.carte, position) {
         Some(biome) => biome.nom(),
