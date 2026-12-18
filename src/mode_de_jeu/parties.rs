@@ -10,7 +10,7 @@ use crate::monde::carte::{Carte, Case, HAUTEUR, LARGEUR};
 use crate::monde::interieurs::{ARENE_FINALE, ARRIVEE, ARRIVEE_ARENE, PLACE_DE_BRIEUC, PLACE_DU_BOSS, PLACE_DU_COCHON_MOUTON, SALLE_DU_BOSS};
 use crate::personnages::animaux::{Animal, Espece};
 use crate::personnages::boss::Boss;
-use crate::personnages::heros::Heros;
+use crate::personnages::heros::{Heros, Monture};
 use crate::personnages::monstre::{Monstre, TypeMonstre};
 use crate::personnages::pnj::{Pnj, SituationMatteo, SITUATIONS_MATTEO};
 
@@ -173,12 +173,20 @@ impl Habitants {
     }
 }
 
+/// Le héros de l'autre joueur, en multijoueur.
+pub struct Compagnon {
+    pub personnage: Personnage,
+    pub heros: Heros,
+}
+
 /// L'état complet du monde pendant une partie.
 pub struct Partie {
     /// La carte du monde.
     pub carte: Carte,
     pub personnage: Personnage,
     pub heros: Heros,
+    /// Le héros de l'autre joueur (`None` en solo).
+    pub compagnon: Option<Compagnon>,
     /// Les monstres, animaux et PNJ du lieu où est le héros.
     pub monstres: Vec<Monstre>,
     pub animaux: Vec<Animal>,
@@ -269,6 +277,7 @@ impl Partie {
             carte,
             personnage,
             heros,
+            compagnon: None,
             monstres: Vec::new(),
             animaux,
             pnjs,
@@ -425,7 +434,44 @@ impl Partie {
         }
     }
 
-    /// Le boss qui se trouve à cette position de l'arène, s'il y en a un (et s'il n'est pas vaincu).
+    /// Le compagnon est-il sur cette case ?
+    pub fn compagnon_en(&self, position: Position) -> bool {
+        match &self.compagnon {
+            Some(compagnon) => compagnon.heros.position == position,
+            None => false,
+        }
+    }
+
+    /// Échange mon héros et celui du compagnon (pour jouer une action à sa place).
+    /// Il faut l'appeler deux fois : avant l'action, puis après pour revenir.
+    pub fn changer_de_point_de_vue(&mut self) {
+        if let Some(compagnon) = &mut self.compagnon {
+            std::mem::swap(&mut self.heros, &mut compagnon.heros);
+            std::mem::swap(&mut self.personnage, &mut compagnon.personnage);
+        }
+    }
+
+    /// Le compagnon descend de son animal (l'animal reste là où il était).
+    fn faire_descendre_le_compagnon(&mut self) {
+        if let Some(compagnon) = &mut self.compagnon {
+            match compagnon.heros.monture.take() {
+                Some(Monture::Animal(mut animal)) => {
+                    animal.position = compagnon.heros.position;
+                    self.animaux.push(animal);
+                }
+                autre => compagnon.heros.monture = autre, // à pied, ou sur Mathis : on remet
+            }
+        }
+    }
+
+    /// Place le compagnon sur une case (quand le groupe change de lieu).
+    fn placer_le_compagnon(&mut self, position: Position) {
+        if let Some(compagnon) = &mut self.compagnon {
+            compagnon.heros.position = position;
+        }
+    }
+
+    /// Le boss qui se trouve à cette position, s'il y en a un.
     pub fn boss_en(&self, position: Position) -> Option<&Boss> {
         if self.lieu == Lieu::Arene && self.boss.position == position && self.boss.competences.pv > 0.0 {
             Some(&self.boss)
@@ -449,25 +495,21 @@ impl Partie {
         self.carte.tours[numero]
     }
 
-    /// Le héros entre dans une tour de boss et arrive au bas de la salle.
+    /// Le héros entre dans une tour de boss et arrive au bas de la salle ; son compagnon le suit.
     pub fn entrer_dans_la_tour(&mut self, numero: usize) {
+        self.faire_descendre_le_compagnon(); // pendant qu'on est encore dehors : l'animal reste dehors
         self.changer_de_lieu(Lieu::Tour(numero));
         self.heros.position = ARRIVEE;
+        self.placer_le_compagnon(Position { x: ARRIVEE.x - 1, y: ARRIVEE.y });
     }
 
-    /// Le héros entre dans l'arène finale et arrive au bas du cercle, face à Brieuc.
-    pub fn entrer_dans_l_arene(&mut self) {
-        self.changer_de_lieu(Lieu::Arene);
-        self.heros.position = ARRIVEE_ARENE;
-    }
-
-    /// Le héros sort de la tour ou de l'arène et se retrouve devant sa porte.
-    /// (Dans le monde, rien ne change.)
-    pub fn sortir(&mut self) {
-        let devant = self.position_dans_le_monde();
-        if self.lieu != Lieu::Monde {
+    /// Le héros sort de la tour et se retrouve devant sa porte, son compagnon à côté.
+    pub fn sortir_de_la_tour(&mut self) {
+        if let Lieu::Tour(numero) = self.lieu {
             self.changer_de_lieu(Lieu::Monde);
+            let devant = self.devant_la_tour(numero);
             self.heros.position = devant;
+            self.placer_le_compagnon(Position { x: devant.x + 1, y: devant.y });
         }
     }
 
@@ -562,6 +604,8 @@ impl Partie {
         !pnj_gene
             && self.monstre_en(position).is_none()
             && self.animal_en(position).is_none()
+            && position != self.boss.position
+            && !self.compagnon_en(position)
     }
 
     /// Prépare une course de Matteo d'un bord de l'écran à l'autre, en passant près du héros.

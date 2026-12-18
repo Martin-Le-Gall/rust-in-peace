@@ -40,6 +40,11 @@ mod personnages{
     pub mod pnj;
 }
 
+mod reseau {
+    pub mod connexion;
+    pub mod protocole;
+}
+
 use fonctionnement::{graphique, terminal};
 use macroquad::Window;
 

@@ -20,13 +20,8 @@ use crate::arsenal::competences::Competences;
 use crate::arsenal::elements::{nom_element, Element};
 use crate::arsenal::objets::Arme;
 use crate::fonctionnement::sauvegarde;
-use pause::ChoixPause;
-use crate::mode_de_jeu::combat::{
-    avancer_combat, numero_element, vient_d_attaquer, Coup, CoupArme, Projectile, Souffle, Tir, Visee, DUREE_SOUFFLE, ELEMENTS, PREPARATION_COUP,
-    PREPARATION_SOUFFLE,
-};
-use crate::mode_de_jeu::deplacement::{deplacer_mobs, Action, Direction, Evenement, Position};
-use crate::mode_de_jeu::parties::{Lieu, Partie, Personnage, Poursuite, AVANCE_MATTEO, ATTENTE_MIN_MATTEO, PERIODE_MATTEO};
+use crate::mode_de_jeu::deplacement::{deplacer_mobs, Action, Direction, Position};
+use crate::mode_de_jeu::parties::{Compagnon, Lieu, Partie, Personnage, Poursuite, AVANCE_MATTEO, ATTENTE_MIN_MATTEO, PERIODE_MATTEO};
 use crate::monde::biomes::Biome;
 use crate::monde::carte::{Carte, Case, Maison, Meuble, MODELES};
 use crate::monde::interieurs::{ARENE_FINALE, NOMS_DES_TOURS, NOM_ARENE, SALLE_DU_BOSS};
@@ -1571,6 +1566,12 @@ fn dessiner_objets_et_personnages(partie: &Partie, plan: &Plan, tuiles: &Tuiles,
             if position == partie.heros.position {
                 continue;
             }
+            if let Some(compagnon) = &partie.compagnon {
+                if compagnon.heros.position == position {
+                    dessiner_compagnon(tuiles, compagnon, px, py, affichage.temps);
+                    continue;
+                }
+            }
             let rebond = ((affichage.temps * 4.0 + x as f32).sin() * 1.5).round() * ECHELLE / 3.0;
             if let Some(index) = partie.pnj_en(position) {
                 // le Matteo qui court est dessiné à part, avec son poursuivant
@@ -2059,6 +2060,32 @@ fn dessiner_tour_dimitri(tuiles: &Tuiles, px: f32, py: f32, temps: f32) {
 
 fn est_phare(carte: &Carte, x: i32, y: i32) -> bool {
     carte.case(Position { x, y }) == Some(Case::Phare)
+}
+
+/// Le héros de l'autre joueur, de face sur sa case, avec sa monture s'il en a une, et son nom.
+fn dessiner_compagnon(tuiles: &Tuiles, compagnon: &Compagnon, px: f32, py: f32, temps: f32) {
+    let perso = &tuiles.heros[numero_planche(compagnon.personnage)];
+    let mut hauteur = 0.0;
+    match &compagnon.heros.monture {
+        Some(Monture::Animal(animal)) => {
+            let image = &image_animal(tuiles, &animal.espece)[0];
+            ombre(px, py, image.width() * 1.2);
+            poser(image, px, py, -2.0, false);
+            hauteur = -(image.height() * 0.55).round() * ECHELLE;
+            poser(&perso.images[0][0], px, py, -2.0 + hauteur, false);
+        }
+        Some(Monture::Mathis(_)) => dessiner_heros_sur_mathis(tuiles, perso, px, py, 0, false, 0, temps),
+        None => {
+            ombre(px, py, 14.0);
+            poser(&perso.images[0][0], px, py, -2.0, false);
+        }
+    }
+    // son nom au-dessus de la tête, pour le reconnaître
+    let nom = compagnon.personnage.nom();
+    let l = measure_text(nom, None, 18, 1.0).width;
+    let haut = py + TAILLE_CASE - perso.images[0][0].height() * ECHELLE + hauteur;
+    rectangle_arrondi(px + TAILLE_CASE / 2.0 - l / 2.0 - 6.0, haut - 26.0, l + 12.0, 20.0, 6.0, Color::new(0.1, 0.25, 0.5, 0.8));
+    draw_text(nom, px + TAILLE_CASE / 2.0 - l / 2.0, haut - 11.0, 18.0, WHITE);
 }
 
 /// Le héros choisi, avec son animation de marche, sur sa monture s'il en a une.

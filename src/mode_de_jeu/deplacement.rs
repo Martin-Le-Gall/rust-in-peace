@@ -265,7 +265,7 @@ pub fn deplacer(partie: &mut Partie, direction: Direction) -> Evenement {
             return Evenement::Combat(index);
         }
 
-        if partie.animal_en(cible).is_some() {
+        if partie.animal_en(cible).is_some() || partie.compagnon_en(cible) {
             break;
         }
 
@@ -562,6 +562,7 @@ fn case_libre_pour_un_mob(partie: &Partie, position: Position) -> bool {
         && partie.pnj_en(position).is_none()
         && partie.monstre_en(position).is_none()
         && partie.animal_en(position).is_none()
+        && !partie.compagnon_en(position)
 }
 
 /// Indique si le héros peut poser le pied sur cette case : terrain praticable,
@@ -576,6 +577,7 @@ fn case_libre_a_pied(partie: &Partie, position: Position) -> bool {
         && partie.monstre_en(position).is_none()
         && partie.animal_en(position).is_none()
         && partie.boss_en(position).is_none()
+        && !partie.compagnon_en(position)
 }
 
 #[cfg(test)]
