@@ -95,6 +95,7 @@ pub fn texte_evenement(evenement: &Evenement, partie: &Partie) -> String {
         ),
         Evenement::AmeliorationImpossible(raison) => format!("{}.", raison),
         Evenement::HerosMort => String::from("Tu t'effondres... Tu es mort."),
+        Evenement::Reapparition if partie.lieu() != Lieu::Monde => String::from("Tu reprends tes esprits à l'entrée de la salle. Ton compagnon se bat encore !"),
         Evenement::Reapparition => String::from("Tu reprends tes esprits là où tu as sauvegardé. Ton sac est intact."),
     }
 }

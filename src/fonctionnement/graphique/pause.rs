@@ -134,7 +134,8 @@ pub fn capturer_en_gris() -> Texture2D {
 }
 
 /// Dessine l'écran gris capturé, puis la fenêtre de mort au milieu.
-pub fn dessiner_mort(gris: &Texture2D) {
+/// `a_l_entree` : le compagnon se bat encore dans la salle, on reviendra à son entrée.
+pub fn dessiner_mort(gris: &Texture2D, a_l_entree: bool) {
     // l'image de l'écran est rangée de bas en haut : on la retourne
     let params = DrawTextureParams {
         dest_size: Some(vec2(screen_width(), screen_height())),
@@ -150,7 +151,7 @@ pub fn dessiner_mort(gris: &Texture2D) {
     let l = measure_text(titre, None, 52, 1.0).width;
     draw_text(titre, x + (LARGEUR_MORT - l) / 2.0, y + 62.0, 52.0, rgb(140, 25, 25));
     let lignes = [
-        "Tu reviendras là où tu as sauvegardé pour la dernière fois.",
+        if a_l_entree { "Tu reviendras à l'entrée de la salle : ton compagnon se bat encore." } else { "Tu reviendras là où tu as sauvegardé pour la dernière fois." },
         "Ton sac et ton équipement sont intacts.",
     ];
     for (n, ligne) in lignes.iter().enumerate() {

@@ -42,7 +42,10 @@ mod personnages{
 
 mod reseau {
     pub mod connexion;
+    pub mod etat;
+    pub mod nouvelles;
     pub mod protocole;
+    pub mod session;
 }
 
 use fonctionnement::{graphique, terminal};

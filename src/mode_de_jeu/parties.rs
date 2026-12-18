@@ -2,9 +2,9 @@
 
 use crate::arsenal::elements::Element;
 use crate::arsenal::objets::{Arme, Armure, Emplacement, Objet, Potion, TypeArmure};
-use crate::mode_de_jeu::combat::{changer_element, frapper, lancer_sort, CoupArme, Projectile, Sort, Souffle};
+use crate::mode_de_jeu::combat::{changer_element, distance, frapper, lancer_sort, CoupArme, Projectile, Sort, Souffle};
 use crate::mode_de_jeu::equipement::{retirer_equipement, utiliser_objet};
-use crate::mode_de_jeu::deplacement::{descendre, deplacer, monter, remettre_sur_la_carte, Action, Evenement, Position, DIRECTIONS};
+use crate::mode_de_jeu::deplacement::{case_libre_a_pied, descendre, deplacer, monter, remettre_sur_la_carte, Action, Evenement, Position, DIRECTIONS};
 use crate::monde::biomes::Biome;
 use crate::monde::carte::{Carte, Case, HAUTEUR, LARGEUR};
 use crate::monde::interieurs::{ARENE_FINALE, ARRIVEE, ARRIVEE_ARENE, PLACE_DE_BRIEUC, PLACE_DU_BOSS, PLACE_DU_COCHON_MOUTON, SALLE_DU_BOSS};
@@ -102,6 +102,24 @@ pub struct Poursuite {
 }
 
 impl Poursuite {
+    /// Une course déjà commencée (chez l'invité, qui la reçoit de l'hôte). `None` si le chemin est vide.
+    pub fn en_cours(chemin: Vec<Position>, pas: usize, poursuivant: Espece) -> Option<Poursuite> {
+        if chemin.is_empty() {
+            return None;
+        }
+        Some(Poursuite { chemin, pas, poursuivant })
+    }
+
+    /// Les cases du trajet.
+    pub fn chemin(&self) -> &[Position] {
+        &self.chemin
+    }
+
+    /// Nombre de pas faits depuis le départ.
+    pub fn pas(&self) -> usize {
+        self.pas
+    }
+
     /// La case de celui qui a `retard` pas de retard sur Matteo, il y a `avant` pas.
     /// (`case(0, 0)` : Matteo maintenant ; `case(AVANCE_MATTEO, 1)` : l'animal au pas d'avant.)
     pub fn case(&self, retard: usize, avant: usize) -> Position {
@@ -174,9 +192,30 @@ impl Habitants {
 }
 
 /// Le héros de l'autre joueur, en multijoueur.
+/// Les mêmes informations que pour le héros de `Partie` : voir `changer_de_point_de_vue`.
 pub struct Compagnon {
     pub personnage: Personnage,
     pub heros: Heros,
+    pub recharge: f32,
+    pub element_sort: Element,
+    pub point_de_reapparition: Position,
+    pas_sur_mathis: u32,
+    /// Ce qui lui est arrivé, en attendant d'être envoyé à l'autre joueur.
+    pub evenements: Vec<Evenement>,
+}
+
+impl Compagnon {
+    pub fn new(personnage: Personnage, heros: Heros) -> Compagnon {
+        Compagnon {
+            personnage,
+            recharge: 0.0,
+            element_sort: heros.competences.element,
+            point_de_reapparition: heros.position,
+            pas_sur_mathis: 0,
+            evenements: Vec::new(),
+            heros,
+        }
+    }
 }
 
 /// L'état complet du monde pendant une partie.
@@ -209,6 +248,8 @@ pub struct Partie {
     /// Où le héros revient après sa mort : la position de la dernière sauvegarde,
     /// sur la carte du monde (son départ s'il n'a jamais sauvegardé).
     pub point_de_reapparition: Position,
+    /// Ce qui est arrivé au héros pendant le combat, en attendant d'être montré.
+    pub evenements: Vec<Evenement>,
     /// Le lieu où est le héros.
     lieu: Lieu,
     /// La salle des tours de boss (la même pour les trois tours).
@@ -289,6 +330,7 @@ impl Partie {
             recharge_heros: 0.0,
             element_sort,
             point_de_reapparition,
+            evenements: Vec::new(),
             lieu: Lieu::Monde,
             salle: Carte::depuis_plan(SALLE_DU_BOSS),
             arene: Carte::depuis_plan(ARENE_FINALE),
@@ -341,7 +383,28 @@ impl Partie {
         self.heros.competences.pv <= 0.0
     }
 
+    /// Le compagnon est-il là, et vivant ?
+    pub fn compagnon_vivant(&self) -> bool {
+        match &self.compagnon {
+            Some(compagnon) => compagnon.heros.competences.pv > 0.0,
+            None => false,
+        }
+    }
+
+    /// La case du héros vivant le plus proche (celui que vise un ennemi).
+    pub fn heros_le_plus_proche(&self, position: Position) -> Position {
+        let moi = self.heros.position;
+        match &self.compagnon {
+            Some(compagnon) if compagnon.heros.competences.pv > 0.0 => {
+                let lui = compagnon.heros.position;
+                if self.heros_est_mort() || distance(position, lui) < distance(position, moi) { lui } else { moi }
+            }
+            Some(_) | None => moi,
+        }
+    }
+
     /// Ramène le héros mort à son point de réapparition, avec tous ses PV.
+    /// À deux, si l'autre se bat encore dans une tour ou l'arène, il revient à l'entrée de la salle.
     /// Sa monture reste où il est tombé ; il garde son inventaire, son niveau et son xp.
     fn reapparaitre(&mut self) -> Evenement {
         if !self.heros_est_mort() {
@@ -351,8 +414,13 @@ impl Partie {
             let ici = self.heros.position;
             remettre_sur_la_carte(self, monture, ici);
         }
-        self.sortir(); // ne fait rien si on est déjà dans le monde
-        self.heros.position = self.point_de_reapparition;
+        if self.lieu != Lieu::Monde && self.compagnon_vivant() {
+            let entree = if self.lieu == Lieu::Arene { ARRIVEE_ARENE } else { ARRIVEE };
+            self.heros.position = self.place_libre_pres_de(entree);
+        } else {
+            self.sortir(); // ne fait rien si on est déjà dans le monde
+            self.heros.position = self.point_de_reapparition;
+        }
         self.heros.competences.pv = self.heros.competences.pv_max;
         Evenement::Reapparition
     }
@@ -448,7 +516,55 @@ impl Partie {
         if let Some(compagnon) = &mut self.compagnon {
             std::mem::swap(&mut self.heros, &mut compagnon.heros);
             std::mem::swap(&mut self.personnage, &mut compagnon.personnage);
+            std::mem::swap(&mut self.recharge_heros, &mut compagnon.recharge);
+            std::mem::swap(&mut self.element_sort, &mut compagnon.element_sort);
+            std::mem::swap(&mut self.point_de_reapparition, &mut compagnon.point_de_reapparition);
+            std::mem::swap(&mut self.pas_sur_mathis, &mut compagnon.pas_sur_mathis);
+            std::mem::swap(&mut self.evenements, &mut compagnon.evenements);
         }
+    }
+
+    /// L'autre joueur arrive dans la partie, là où est son héros (ou juste à côté).
+    pub fn accueillir(&mut self, personnage: Personnage, mut heros: Heros) {
+        heros.position = self.place_libre_pres_de(heros.position);
+        self.compagnon = Some(Compagnon::new(personnage, heros));
+    }
+
+    /// L'autre joueur s'en va ; sa monture reste là où il était.
+    pub fn dire_au_revoir(&mut self) {
+        if let Some(mut compagnon) = self.compagnon.take() {
+            if let Some(monture) = compagnon.heros.descendre() {
+                remettre_sur_la_carte(self, monture, compagnon.heros.position);
+            }
+        }
+    }
+
+    /// Cette case, ou une case voisine si quelqu'un l'occupe déjà.
+    fn place_libre_pres_de(&self, position: Position) -> Position {
+        if position != self.heros.position && case_libre_a_pied(self, position) {
+            return position;
+        }
+        for direction in DIRECTIONS {
+            let voisine = position.voisine(direction);
+            if voisine != self.heros.position && case_libre_a_pied(self, voisine) {
+                return voisine;
+            }
+        }
+        position
+    }
+
+    /// Chez l'invité : remplace le lieu et ses habitants par ceux reçus de l'hôte.
+    pub fn installer(&mut self, lieu: Lieu, monstres: Vec<Monstre>, animaux: Vec<Animal>, pnjs: Vec<Pnj>, poursuite: Option<Poursuite>) {
+        self.lieu = lieu;
+        self.monstres = monstres;
+        self.animaux = animaux;
+        self.pnjs = pnjs;
+        // le Matteo qui court est toujours le dernier de la liste
+        self.matteo_surprise = match poursuite {
+            Some(_) => self.pnjs.len().checked_sub(1),
+            None => None,
+        };
+        self.poursuite = poursuite;
     }
 
     /// Le compagnon descend de son animal (l'animal reste là où il était).
@@ -464,14 +580,15 @@ impl Partie {
         }
     }
 
-    /// Place le compagnon sur une case (quand le groupe change de lieu).
-    fn placer_le_compagnon(&mut self, position: Position) {
+    /// Place le compagnon à côté du héros (quand le groupe change de lieu).
+    fn placer_le_compagnon(&mut self) {
+        let position = self.place_libre_pres_de(self.heros.position);
         if let Some(compagnon) = &mut self.compagnon {
             compagnon.heros.position = position;
         }
     }
 
-    /// Le boss qui se trouve à cette position, s'il y en a un.
+    /// Le boss qui se trouve à cette position de l'arène, s'il y en a un (et s'il n'est pas vaincu).
     pub fn boss_en(&self, position: Position) -> Option<&Boss> {
         if self.lieu == Lieu::Arene && self.boss.position == position && self.boss.competences.pv > 0.0 {
             Some(&self.boss)
@@ -500,16 +617,25 @@ impl Partie {
         self.faire_descendre_le_compagnon(); // pendant qu'on est encore dehors : l'animal reste dehors
         self.changer_de_lieu(Lieu::Tour(numero));
         self.heros.position = ARRIVEE;
-        self.placer_le_compagnon(Position { x: ARRIVEE.x - 1, y: ARRIVEE.y });
+        self.placer_le_compagnon();
     }
 
-    /// Le héros sort de la tour et se retrouve devant sa porte, son compagnon à côté.
-    pub fn sortir_de_la_tour(&mut self) {
-        if let Lieu::Tour(numero) = self.lieu {
+    /// Le héros entre dans l'arène finale et arrive au bas du cercle, face à Brieuc ; son compagnon le suit.
+    pub fn entrer_dans_l_arene(&mut self) {
+        self.faire_descendre_le_compagnon();
+        self.changer_de_lieu(Lieu::Arene);
+        self.heros.position = ARRIVEE_ARENE;
+        self.placer_le_compagnon();
+    }
+
+    /// Le héros sort de la tour ou de l'arène et se retrouve devant sa porte, son compagnon à côté.
+    /// (Dans le monde, rien ne change.)
+    pub fn sortir(&mut self) {
+        let devant = self.position_dans_le_monde();
+        if self.lieu != Lieu::Monde {
             self.changer_de_lieu(Lieu::Monde);
-            let devant = self.devant_la_tour(numero);
             self.heros.position = devant;
-            self.placer_le_compagnon(Position { x: devant.x + 1, y: devant.y });
+            self.placer_le_compagnon();
         }
     }
 
@@ -604,7 +730,6 @@ impl Partie {
         !pnj_gene
             && self.monstre_en(position).is_none()
             && self.animal_en(position).is_none()
-            && position != self.boss.position
             && !self.compagnon_en(position)
     }
 

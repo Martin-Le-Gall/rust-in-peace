@@ -13,7 +13,7 @@
 use crate::arsenal::competences::Competences;
 use crate::arsenal::elements::{multiplicateur, Element};
 use crate::mode_de_jeu::deplacement::{Evenement, Position};
-use crate::mode_de_jeu::parties::Partie;
+use crate::mode_de_jeu::parties::{Partie, Personnage};
 use crate::monde::carte::Case;
 use crate::personnages::animaux::Espece;
 use crate::personnages::monstre::{Monstre, TypeMonstre};
@@ -41,6 +41,9 @@ pub const PREPARATION_COUP: f32 = 0.45;
 /// Demi-ouverture du cône de flammes, en radians (environ 35°).
 const OUVERTURE_SOUFFLE: f32 = 0.6;
 
+/// À deux, l'xp d'un ennemi vaincu est gagnée aussi par le compagnon s'il est à cette distance.
+const DISTANCE_PARTAGE_XP: u32 = 20;
+
 /// Les quatre éléments, dans l'ordre où la molette les fait défiler.
 pub const ELEMENTS: [Element; 4] = [Element::Feu, Element::Eau, Element::Terre, Element::Glace];
 
@@ -64,6 +67,15 @@ pub struct Sort {
     reste: f32,
     force: u32,
     pub element: Element,
+    /// Le héros qui l'a lancé : c'est lui qui gagnera l'xp.
+    lanceur: Personnage,
+}
+
+impl Sort {
+    /// Un sort reçu de l'hôte : il sert seulement à être dessiné chez l'invité.
+    pub fn a_dessiner(x: f32, y: f32, dx: f32, dy: f32, element: Element, lanceur: Personnage) -> Sort {
+        Sort { x, y, dx, dy, reste: 0.0, force: 0, element, lanceur }
+    }
 }
 
 /// Ce qui se trouve sur une case et peut recevoir un coup.
@@ -159,6 +171,13 @@ pub struct Projectile {
     nom: &'static str,
 }
 
+impl Projectile {
+    /// Un projectile reçu de l'hôte, seulement à dessiner.
+    pub fn a_dessiner(x: f32, y: f32, dx: f32, dy: f32, tir: Tir) -> Projectile {
+        Projectile { x, y, dx, dy, reste: 0.0, force: 0, element: Element::Feu, tir, nom: "" }
+    }
+}
+
 /// Un coup au corps à corps en train d'être armé : il tombe sur la case visée au bout
 /// de `PREPARATION_COUP` secondes, et rate si le héros n'y est plus.
 pub struct CoupArme {
@@ -173,6 +192,13 @@ pub struct CoupArme {
     element: Element,
     /// Qui frappe (pour le message de blessure).
     nom: String,
+}
+
+impl CoupArme {
+    /// Un coup reçu de l'hôte, seulement à dessiner.
+    pub fn a_dessiner(de: Position, cible: Position, coup: Coup, age: f32) -> CoupArme {
+        CoupArme { de, cible, coup, age, force: 0, element: Element::Feu, nom: String::new() }
+    }
 }
 
 /// Le jet de flammes de Brieuc : le cône s'allume, puis brûle.
@@ -193,6 +219,11 @@ pub struct Souffle {
 }
 
 impl Souffle {
+    /// Un jet de flammes reçu de l'hôte, seulement à dessiner.
+    pub fn a_dessiner(origine: Position, dx: f32, dy: f32, portee: u32, age: f32) -> Souffle {
+        Souffle { origine, dx, dy, portee, age, force: 0, element: Element::Feu, a_brule: true }
+    }
+
     /// Cette case est-elle dans le cône de flammes ?
     pub fn contient(&self, case: Position) -> bool {
         let vx = (case.x - self.origine.x) as f32;
@@ -212,16 +243,22 @@ impl Souffle {
     }
 }
 
-/// Fait avancer le combat de `dt` secondes : recharge et régénération du héros,
-/// vol des sortilèges, attaques des ennemis. Renvoie ce qui s'est passé.
+/// Fait avancer le combat de `dt` secondes : recharge et régénération des héros,
+/// vol des sortilèges, attaques des ennemis. Renvoie ce qui est arrivé au héros ;
+/// ce qui est arrivé au compagnon est rangé dans ses `evenements`.
 pub fn avancer_combat(partie: &mut Partie, dt: f32) -> Vec<Evenement> {
-    // le héros est mort : tout attend qu'il réapparaisse
-    if partie.heros_est_mort() {
-        return Vec::new();
+    // plus personne n'est debout : tout attend une réapparition
+    if partie.heros_est_mort() && !partie.compagnon_vivant() {
+        return std::mem::take(&mut partie.evenements);
     }
-    partie.recharge_heros = (partie.recharge_heros - dt).max(0.0);
-    partie.heros.avancer_bonus(dt);
-    regenerer(&mut partie.heros.competences, dt);
+    let j_etais_vivant = !partie.heros_est_mort();
+    let il_etait_vivant = partie.compagnon_vivant();
+    reposer_le_heros(partie, dt);
+    if partie.compagnon.is_some() {
+        partie.changer_de_point_de_vue();
+        reposer_le_heros(partie, dt);
+        partie.changer_de_point_de_vue();
+    }
     for monstre in partie.monstres.iter_mut() {
         regenerer(&mut monstre.competences, dt);
     }
@@ -240,10 +277,77 @@ pub fn avancer_combat(partie: &mut Partie, dt: f32) -> Vec<Evenement> {
     evenements.append(&mut avancer_coups(partie, dt));
     evenements.append(&mut avancer_projectiles(partie, dt));
     evenements.append(&mut avancer_souffle(partie, dt));
-    if partie.heros_est_mort() {
+    if j_etais_vivant && partie.heros_est_mort() {
         evenements.push(mourir(partie));
     }
+    if il_etait_vivant && !partie.compagnon_vivant() {
+        partie.changer_de_point_de_vue();
+        let mort = mourir(partie);
+        partie.evenements.push(mort);
+        partie.changer_de_point_de_vue();
+    }
+    // l'xp partagée d'un ennemi vaincu par le compagnon
+    evenements.append(&mut partie.evenements);
     evenements
+}
+
+/// La recharge, les bonus et la régénération du héros (rien s'il est mort).
+fn reposer_le_heros(partie: &mut Partie, dt: f32) {
+    if partie.heros_est_mort() {
+        return;
+    }
+    partie.recharge_heros = (partie.recharge_heros - dt).max(0.0);
+    partie.heros.avancer_bonus(dt);
+    regenerer(&mut partie.heros.competences, dt);
+}
+
+/// Chez l'invité : fait glisser ce qui vole entre deux états reçus de l'hôte. Personne n'est
+/// blessé ici, c'est l'hôte qui décide.
+pub fn avancer_sans_blesser(partie: &mut Partie, dt: f32) {
+    partie.recharge_heros = (partie.recharge_heros - dt).max(0.0);
+    for sort in partie.sorts.iter_mut() {
+        sort.x += sort.dx * VITESSE_SORT * dt;
+        sort.y += sort.dy * VITESSE_SORT * dt;
+    }
+    for projectile in partie.projectiles.iter_mut() {
+        projectile.x += projectile.dx * VITESSE_PROJECTILE * dt;
+        projectile.y += projectile.dy * VITESSE_PROJECTILE * dt;
+    }
+    for coup in partie.coups_armes.iter_mut() {
+        coup.age += dt;
+    }
+    if let Some(souffle) = &mut partie.souffle {
+        souffle.age += dt;
+    }
+}
+
+/// Blesse chaque héros vivant dont la case vérifie `touche`. Renvoie `true` si quelqu'un est touché.
+/// La blessure du héros va dans `evenements`, celle du compagnon dans les siens.
+fn blesser(partie: &mut Partie, evenements: &mut Vec<Evenement>, touche: &dyn Fn(Position) -> bool, nom: &str, force: u32, element: Element) -> bool {
+    let mut quelqu_un = false;
+    if let Some(blessure) = blesser_le_heros(partie, touche, nom, force, element) {
+        evenements.push(blessure);
+        quelqu_un = true;
+    }
+    if partie.compagnon.is_some() {
+        partie.changer_de_point_de_vue();
+        if let Some(blessure) = blesser_le_heros(partie, touche, nom, force, element) {
+            partie.evenements.push(blessure);
+            quelqu_un = true;
+        }
+        partie.changer_de_point_de_vue();
+    }
+    quelqu_un
+}
+
+/// Blesse le héros s'il est vivant et que sa case vérifie `touche`.
+fn blesser_le_heros(partie: &mut Partie, touche: &dyn Fn(Position) -> bool, nom: &str, force: u32, element: Element) -> Option<Evenement> {
+    if partie.heros_est_mort() || !touche(partie.heros.position) {
+        return None;
+    }
+    let perte = degats(force, Some(element), partie.heros.competences.element, partie.heros.defense_totale());
+    partie.heros.competences.pv -= perte;
+    Some(Evenement::HerosBlesse(nom.to_string(), perte))
 }
 
 /// Rend des PV selon la régénération, sans dépasser les PV maximum.
@@ -320,6 +424,7 @@ pub fn lancer_sort(partie: &mut Partie, visee: Visee) -> Evenement {
         reste: partie.heros.competences.portee as f32,
         force: partie.heros.force_des_sorts(),
         element: partie.element_sort,
+        lanceur: partie.personnage,
     };
     partie.sorts.push(sort);
     Evenement::SortLance
@@ -471,8 +576,15 @@ fn toucher(partie: &mut Partie, cible: Cible, force: u32, element: Option<Elemen
     }
 }
 
-/// Le héros gagne l'xp de l'ennemi vaincu.
+/// Le héros gagne l'xp de l'ennemi vaincu ; son compagnon aussi, s'il se bat à côté.
 fn victoire(partie: &mut Partie, nom: String, xp: u32) -> Evenement {
+    let heros = partie.heros.position;
+    if let Some(compagnon) = &mut partie.compagnon {
+        if compagnon.heros.competences.pv > 0.0 && distance(compagnon.heros.position, heros) <= DISTANCE_PARTAGE_XP {
+            let niveaux = compagnon.heros.gagner_xp(xp);
+            compagnon.evenements.push(Evenement::Vaincu(nom.clone(), xp, niveaux));
+        }
+    }
     let niveaux = partie.heros.gagner_xp(xp);
     Evenement::Vaincu(nom, xp, niveaux)
 }
@@ -491,10 +603,19 @@ fn avancer_sorts(partie: &mut Partie, dt: f32) -> Vec<Evenement> {
         sort.reste -= avance;
         let case = Position { x: sort.x.floor() as i32, y: sort.y.floor() as i32 };
         let (force, element, au_bout) = (sort.force, sort.element, sort.reste <= 0.0);
+        let a_moi = sort.lanceur == partie.personnage;
 
         if case != partie.heros.position {
             if let Some(cible) = cible_en(partie, case) {
-                evenements.push(toucher(partie, cible, force, Some(element)));
+                if a_moi {
+                    evenements.push(toucher(partie, cible, force, Some(element)));
+                } else {
+                    // le sort du compagnon : c'est lui qui touche
+                    partie.changer_de_point_de_vue();
+                    let evenement = toucher(partie, cible, force, Some(element));
+                    partie.evenements.push(evenement);
+                    partie.changer_de_point_de_vue();
+                }
                 partie.sorts.remove(index);
                 continue;
             }
@@ -513,9 +634,8 @@ fn avancer_sorts(partie: &mut Partie, dt: f32) -> Vec<Evenement> {
 /// projectile part (s'il n'y a pas d'obstacle entre eux). Brieuc arme son poing au contact,
 /// et crache un jet de flammes de loin. Aucune attaque ne blesse ici : elles partent seulement.
 fn attaques_des_ennemis(partie: &mut Partie, dt: f32) {
-    let heros = partie.heros.position;
-
     for index in 0..partie.monstres.len() {
+        let heros = partie.heros_le_plus_proche(partie.monstres[index].position);
         let monstre = &mut partie.monstres[index];
         monstre.recharge = (monstre.recharge - dt).max(0.0);
         let monstre = &partie.monstres[index];
@@ -546,7 +666,9 @@ fn attaques_des_ennemis(partie: &mut Partie, dt: f32) {
         }
     }
 
-    for animal in partie.animaux.iter_mut() {
+    for index in 0..partie.animaux.len() {
+        let heros = partie.heros_le_plus_proche(partie.animaux[index].position);
+        let animal = &mut partie.animaux[index];
         animal.recharge = (animal.recharge - dt).max(0.0);
         // seuls les animaux agressifs ont des stats de combat
         let c = match &animal.competences {
@@ -570,6 +692,7 @@ fn attaques_des_ennemis(partie: &mut Partie, dt: f32) {
 
     // Brieuc attend la fin de son jet de flammes avant d'attaquer de nouveau
     if partie.boss_en(partie.boss.position).is_some() && partie.souffle.is_none() {
+        let heros = partie.heros_le_plus_proche(partie.boss.position);
         let boss = &mut partie.boss;
         boss.recharge = (boss.recharge - dt).max(0.0);
         if boss.recharge <= 0.0 {
@@ -614,8 +737,6 @@ fn attaques_des_ennemis(partie: &mut Partie, dt: f32) {
 /// resté sur la case visée. Un attaquant vaincu entre-temps ne frappe pas.
 fn avancer_coups(partie: &mut Partie, dt: f32) -> Vec<Evenement> {
     let mut evenements = Vec::new();
-    let element_heros = partie.heros.competences.element;
-    let defense_heros = partie.heros.defense_totale();
     let mut index = 0;
     while index < partie.coups_armes.len() {
         partie.coups_armes[index].age += dt;
@@ -630,11 +751,7 @@ fn avancer_coups(partie: &mut Partie, dt: f32) -> Vec<Evenement> {
             continue;
         }
         evenements.push(Evenement::EnnemiFrappe(de, coup.cible, coup.coup));
-        if partie.heros.position == coup.cible {
-            let perte = degats(coup.force, Some(coup.element), element_heros, defense_heros);
-            partie.heros.competences.pv -= perte;
-            evenements.push(Evenement::HerosBlesse(coup.nom, perte));
-        }
+        blesser(partie, &mut evenements, &|p| p == coup.cible, &coup.nom, coup.force, coup.element);
     }
     evenements
 }
@@ -643,8 +760,6 @@ fn avancer_coups(partie: &mut Partie, dt: f32) -> Vec<Evenement> {
 /// et disparaissent sur un obstacle ou au bout de leur course.
 fn avancer_projectiles(partie: &mut Partie, dt: f32) -> Vec<Evenement> {
     let mut evenements = Vec::new();
-    let element_heros = partie.heros.competences.element;
-    let defense_heros = partie.heros.defense_totale();
     let mut index = 0;
     while index < partie.projectiles.len() {
         let projectile = &mut partie.projectiles[index];
@@ -657,10 +772,7 @@ fn avancer_projectiles(partie: &mut Partie, dt: f32) -> Vec<Evenement> {
         let case = Position { x: projectile.x.floor() as i32, y: projectile.y.floor() as i32 };
         let (force, element, nom, au_bout) = (projectile.force, projectile.element, projectile.nom, projectile.reste <= 0.0);
 
-        if case == partie.heros.position {
-            let perte = degats(force, Some(element), element_heros, defense_heros);
-            partie.heros.competences.pv -= perte;
-            evenements.push(Evenement::HerosBlesse(nom.to_string(), perte));
+        if blesser(partie, &mut evenements, &|p| p == case, nom, force, element) {
             partie.projectiles.remove(index);
             continue;
         }
@@ -678,25 +790,19 @@ fn avancer_projectiles(partie: &mut Partie, dt: f32) -> Vec<Evenement> {
 /// une fois s'il est dans le cône, puis s'éteint.
 fn avancer_souffle(partie: &mut Partie, dt: f32) -> Vec<Evenement> {
     let mut evenements = Vec::new();
-    let heros = partie.heros.position;
-    let element_heros = partie.heros.competences.element;
-    let defense_heros = partie.heros.defense_totale();
-    let souffle = match &mut partie.souffle {
+    // on le sort de la partie le temps de brûler, et on le remet s'il n'est pas fini
+    let mut souffle = match partie.souffle.take() {
         Some(souffle) => souffle,
         None => return evenements,
     };
     souffle.age += dt;
     if souffle.brule() && !souffle.a_brule {
         souffle.a_brule = true;
-        if souffle.contient(heros) {
-            let perte = degats(souffle.force, Some(souffle.element), element_heros, defense_heros);
-            partie.heros.competences.pv -= perte;
-            let nom = format!("{} (Souffle de feu)", partie.boss.nom);
-            evenements.push(Evenement::HerosBlesse(nom, perte));
-        }
+        let nom = format!("{} (Souffle de feu)", partie.boss.nom);
+        blesser(partie, &mut evenements, &|p| souffle.contient(p), &nom, souffle.force, souffle.element);
     }
-    if souffle.age >= DUREE_SOUFFLE {
-        partie.souffle = None;
+    if souffle.age < DUREE_SOUFFLE {
+        partie.souffle = Some(souffle);
     }
     evenements
 }
@@ -705,6 +811,9 @@ fn avancer_souffle(partie: &mut Partie, dt: f32) -> Vec<Evenement> {
 /// réapparaître (`Action::Reapparaitre`).
 fn mourir(partie: &mut Partie) -> Evenement {
     partie.heros.competences.pv = 0.0;
+    if partie.compagnon_vivant() {
+        return Evenement::HerosMort; // le combat continue sans lui
+    }
     partie.sorts.clear();
     partie.projectiles.clear();
     partie.coups_armes.clear();
@@ -1072,5 +1181,78 @@ mod tests {
         partie.heros.position = Position { x: boss.x + 3, y: boss.y - 3 };
         assert!(!blesse(&laisser_passer(&mut partie, DUREE_SOUFFLE)));
         assert!(partie.souffle.is_none());
+    }
+
+    /// Hugo rejoint la partie, à (dx, dy) du héros.
+    fn inviter_hugo(partie: &mut Partie, dx: i32, dy: i32) {
+        let h = partie.heros.position;
+        let place = Position { x: h.x + dx, y: h.y + dy };
+        partie.accueillir(Personnage::Hugo, crate::personnages::heros::Heros::new("Hugo", Element::Feu, place));
+    }
+
+    fn pv_de_hugo(partie: &Partie) -> f32 {
+        partie.compagnon.as_ref().expect("Hugo est là").heros.competences.pv
+    }
+
+    #[test]
+    fn a_deux_l_ennemi_vise_le_heros_le_plus_proche() {
+        let mut partie = partie_vide();
+        inviter_hugo(&mut partie, 4, 0);
+        let h = partie.heros.position;
+        partie.monstres.push(Monstre::new(TypeMonstre::Squelette, Biome::Foret, Position { x: h.x + 5, y: h.y }));
+        let pv = partie.heros.competences.pv;
+        let mes_evenements = laisser_passer(&mut partie, PREPARATION_COUP + 0.05);
+        assert_eq!(partie.heros.competences.pv, pv);
+        assert!(!blesse(&mes_evenements));
+        assert!(pv_de_hugo(&partie) < 100.0);
+        let compagnon = partie.compagnon.as_ref().expect("Hugo est là");
+        assert!(blesse(&compagnon.evenements));
+    }
+
+    #[test]
+    fn a_deux_l_xp_est_partagee_et_le_sort_du_compagnon_est_a_lui() {
+        let mut partie = partie_vide();
+        inviter_hugo(&mut partie, 1, 0);
+        let h = partie.heros.position;
+        let mut squelette = Monstre::new(TypeMonstre::Squelette, Biome::Foret, Position { x: h.x + 3, y: h.y });
+        squelette.competences.pv = 1.0;
+        partie.monstres.push(squelette);
+        // Hugo lance un sort, puis on revient au point de vue de Martin
+        partie.changer_de_point_de_vue();
+        let visee = viser(h, 3, 0);
+        assert!(matches!(partie.executer(Action::LancerSort(visee)), Some(Evenement::SortLance)));
+        partie.changer_de_point_de_vue();
+        assert_eq!(partie.recharge_heros, 0.0); // c'est Hugo qui recharge, pas Martin
+        let evenements = laisser_passer(&mut partie, 0.5);
+        assert!(partie.monstres.is_empty());
+        assert_eq!(partie.heros.xp, 15);
+        assert!(evenements.iter().any(|e| matches!(e, Evenement::Vaincu(..))));
+        let compagnon = partie.compagnon.as_ref().expect("Hugo est là");
+        assert_eq!(compagnon.heros.xp, 15);
+        assert_eq!(compagnon.evenements.iter().filter(|e| matches!(e, Evenement::Vaincu(..))).count(), 1);
+    }
+
+    #[test]
+    fn a_deux_le_combat_continue_quand_un_heros_tombe() {
+        let mut partie = partie_vide();
+        inviter_hugo(&mut partie, 1, 0);
+        partie.entrer_dans_la_tour(1);
+        let hugo = partie.compagnon.as_ref().expect("Hugo est là").heros.position;
+        assert_eq!(distance(hugo, partie.heros.position), 1); // il a suivi
+        partie.monstres.clear();
+        partie.monstres.push(Monstre::new(TypeMonstre::Squelette, Biome::Foret, Position { x: 7, y: 7 }));
+        partie.heros.position = Position { x: 7, y: 6 };
+        partie.heros.competences.pv = 0.5;
+        let evenements = laisser_passer(&mut partie, PREPARATION_COUP + 0.05);
+        assert_eq!(evenements.iter().filter(|e| matches!(e, Evenement::HerosMort)).count(), 1);
+        // un mort ne se régénère pas, et ne meurt pas deux fois
+        let evenements = laisser_passer(&mut partie, 1.0);
+        assert!(partie.heros_est_mort());
+        assert!(!evenements.iter().any(|e| matches!(e, Evenement::HerosMort)));
+        // Hugo est debout : on revient à l'entrée de la salle, sans le faire sortir
+        assert!(matches!(partie.executer(Action::Reapparaitre), Some(Evenement::Reapparition)));
+        assert_eq!(partie.lieu(), Lieu::Tour(1));
+        assert!(!partie.heros_est_mort());
+        assert!(!partie.compagnon_en(partie.heros.position));
     }
 }

@@ -20,7 +20,12 @@ use crate::arsenal::competences::Competences;
 use crate::arsenal::elements::{nom_element, Element};
 use crate::arsenal::objets::Arme;
 use crate::fonctionnement::sauvegarde;
-use crate::mode_de_jeu::deplacement::{deplacer_mobs, Action, Direction, Position};
+use pause::ChoixPause;
+use crate::mode_de_jeu::combat::{
+    avancer_combat, avancer_sans_blesser, numero_element, vient_d_attaquer, Coup, CoupArme, Projectile, Souffle, Tir, Visee, DUREE_SOUFFLE, ELEMENTS, PREPARATION_COUP,
+    PREPARATION_SOUFFLE,
+};
+use crate::mode_de_jeu::deplacement::{deplacer_mobs, Action, Direction, Evenement, Position};
 use crate::mode_de_jeu::parties::{Compagnon, Lieu, Partie, Personnage, Poursuite, AVANCE_MATTEO, ATTENTE_MIN_MATTEO, PERIODE_MATTEO};
 use crate::monde::biomes::Biome;
 use crate::monde::carte::{Carte, Case, Maison, Meuble, MODELES};
@@ -29,6 +34,8 @@ use crate::personnages::animaux::Espece;
 use crate::personnages::heros::Monture;
 use crate::personnages::monstre::{Monstre, TypeMonstre};
 use crate::personnages::pnj::{Pnj, SituationMatteo, SITUATIONS_MATTEO};
+use crate::reseau::nouvelles::Nouvelle;
+use crate::reseau::session::{Hote, Invite};
 
 /// L'écran titre et le choix du héros (fichier `graphique/menu.rs`).
 mod menu;
@@ -38,6 +45,8 @@ mod inventaire;
 mod competences;
 /// Le menu Échap et l'écran de mort (fichier `graphique/pause.rs`).
 mod pause;
+/// Les écrans pour créer ou rejoindre un jeu (fichier `graphique/multijoueur.rs`).
+mod multijoueur;
 
 /// Chaque pixel du pixel art devient un carré de 3 x 3 pixels à l'écran.
 const ECHELLE: f32 = 3.0;
@@ -166,6 +175,14 @@ struct Chiffre {
     age: f32,
 }
 
+/// Le compagnon affiché : il glisse vers sa vraie case, comme le héros.
+struct CompagnonAffiche {
+    x: f32,
+    y: f32,
+    regard: Regard,
+    marche: f32,
+}
+
 /// Tout ce que l'affichage retient d'une image à l'autre.
 struct Affichage {
     /// Position affichée du héros, en cases : elle glisse vers la vraie position.
@@ -209,6 +226,10 @@ struct Affichage {
     ecran_gris: Option<Texture2D>,
     /// Un clic vient de fermer une fenêtre : pas d'attaque avant de relâcher la souris.
     attendre_relache: bool,
+    /// L'autre joueur, en multijoueur.
+    compagnon: Option<CompagnonAffiche>,
+    /// Chez l'invité : l'hôte n'a pas encore répondu à la dernière action.
+    attend_l_hote: bool,
 }
 
 impl Affichage {
@@ -249,6 +270,8 @@ impl Affichage {
             age_niveau: DUREE_NIVEAU,
             ecran_gris: None,
             attendre_relache: false,
+            compagnon: None,
+            attend_l_hote: false,
         }
     }
 
@@ -346,21 +369,12 @@ impl Affichage {
 
         // Le héros glisse vers sa vraie case (plus vite à cheval).
         let cible = partie.heros.position;
-        let dx = cible.x as f32 - self.x;
-        let dy = cible.y as f32 - self.y;
-        let distance = (dx * dx + dy * dy).sqrt();
-        let vitesse = if partie.heros.monture.is_some() { 1.7 } else { 1.0 } / DUREE_PAS;
-        if distance > 3.0 {
-            self.x = cible.x as f32; // téléportation : pas de glissade
-            self.y = cible.y as f32;
-        } else if distance > 0.0 {
-            let pas = (vitesse * dt).min(distance);
-            self.x += dx / distance * pas;
-            self.y += dy / distance * pas;
+        if glisser(&mut self.x, &mut self.y, cible, partie.heros.monture.is_some(), dt) {
             self.marche += dt;
         } else {
             self.marche = 0.0;
         }
+        self.avancer_compagnon(partie, dt);
 
         // Nouveau lieu : on affichera son nom en grand au milieu de l'écran.
         let lieu = if let Lieu::Tour(numero) = partie.lieu() {
@@ -385,6 +399,31 @@ impl Affichage {
         }
 
         self.bouger_particules(dt);
+    }
+
+    /// Le compagnon glisse aussi vers sa case, et regarde là où il va.
+    fn avancer_compagnon(&mut self, partie: &Partie, dt: f32) {
+        let heros = match &partie.compagnon {
+            Some(compagnon) => &compagnon.heros,
+            None => {
+                self.compagnon = None;
+                return;
+            }
+        };
+        let cible = heros.position;
+        let affiche = self.compagnon.get_or_insert(CompagnonAffiche { x: cible.x as f32, y: cible.y as f32, regard: Regard::Bas, marche: 0.0 });
+        let dx = cible.x as f32 - affiche.x;
+        let dy = cible.y as f32 - affiche.y;
+        if dx.abs() > dy.abs() {
+            affiche.regard = if dx > 0.0 { Regard::Droite } else { Regard::Gauche };
+        } else if dy != 0.0 {
+            affiche.regard = if dy > 0.0 { Regard::Bas } else { Regard::Haut };
+        }
+        if glisser(&mut affiche.x, &mut affiche.y, cible, heros.monture.is_some(), dt) {
+            affiche.marche += dt;
+        } else {
+            affiche.marche = 0.0;
+        }
     }
 
     fn bouger_particules(&mut self, dt: f32) {
@@ -425,7 +464,40 @@ impl Affichage {
     }
 }
 
+/// Fait glisser un personnage affiché vers sa vraie case. Renvoie `true` s'il marche encore.
+fn glisser(x: &mut f32, y: &mut f32, cible: Position, a_une_monture: bool, dt: f32) -> bool {
+    let dx = cible.x as f32 - *x;
+    let dy = cible.y as f32 - *y;
+    let distance = (dx * dx + dy * dy).sqrt();
+    let vitesse = if a_une_monture { 1.7 } else { 1.0 } / DUREE_PAS;
+    if distance > 3.0 {
+        *x = cible.x as f32; // téléportation : pas de glissade
+        *y = cible.y as f32;
+    } else if distance > 0.0 {
+        let pas = (vitesse * dt).min(distance);
+        *x += dx / distance * pas;
+        *y += dy / distance * pas;
+        return true;
+    }
+    false
+}
+
 // ================================================================== la boucle de jeu
+
+/// Qui fait tourner le jeu : moi seul, moi pour deux, ou l'autre joueur.
+enum Role {
+    Solo,
+    Hote(Hote),
+    Invite(Invite),
+}
+
+/// Comment une partie se termine.
+enum Fin {
+    /// Retour à l'écran titre, avec un message (vide s'il n'y a rien à dire).
+    Menu(String),
+    /// Le joueur a fermé la fenêtre.
+    Fermer,
+}
 
 /// Lance le jeu dans la fenêtre : le menu, puis la partie du héros choisi,
 /// puis de nouveau le menu, jusqu'à ce que le joueur quitte.
@@ -445,32 +517,53 @@ pub async fn jouer() {
     let vignette = creer_vignette();
     let mut fond = menu::Fond::nouveau(&vitrine);
 
+    let mut message = String::new();
     loop {
-        let personnage = match menu::choisir(&mut fond, &vitrine, &plans.monde, &tuiles, &vignette).await {
-            Some(personnage) => personnage,
+        let decor = multijoueur::Decor { vitrine: &vitrine, plan: &plans.monde, tuiles: &tuiles, vignette: &vignette };
+        let choix = match menu::choisir(&mut fond, &decor, &message).await {
+            Some(choix) => choix,
             None => break,
         };
-        let revenir_au_menu = jouer_partie(personnage, &plans, &tuiles, &minicarte, &vignette).await;
-        if !revenir_au_menu {
-            break;
+        let (mode, personnage) = choix;
+        let mut partie = Partie::new(personnage);
+        let accueil = accueillir_le_joueur(&mut partie);
+        // à deux, on passe par un écran d'attente ; il peut être annulé (retour au menu)
+        let pret = match mode {
+            menu::Mode::Solo => Ok(Role::Solo),
+            menu::Mode::Creer => multijoueur::attendre_un_invite(&mut fond, &decor, &mut partie).await.map(Role::Hote),
+            menu::Mode::Rejoindre => multijoueur::rejoindre(&mut fond, &decor, &mut partie).await.map(Role::Invite),
+        };
+        let fin = match pret {
+            Ok(role) => jouer_partie(partie, role, &accueil, &plans, &tuiles, &minicarte, &vignette).await,
+            Err(fin) => fin,
+        };
+        match fin {
+            Fin::Menu(texte) => message = texte,
+            Fin::Fermer => break,
         }
+    }
+}
+
+/// Reprend la sauvegarde du héros, et renvoie la phrase de début de partie.
+fn accueillir_le_joueur(partie: &mut Partie) -> String {
+    let personnage = partie.personnage;
+    match sauvegarde::charger(partie) {
+        Ok(true) => format!("Bon retour, {} ! Tu reprends au niveau {}. {}", personnage.nom(), partie.heros.niveau, AIDE),
+        Ok(false) => format!("{} commence l'aventure à {}. {}", personnage.nom(), personnage.lieu_de_depart(), AIDE),
+        Err(erreur) => format!("{} Nouvelle partie.", erreur),
     }
 }
 
 /// Une partie avec le héros choisi, reprise là où il en était.
 ///
 /// À chaque image : on lit le clavier, on applique l'action, on fait avancer
-/// les animations, puis on redessine tout. Renvoie `true` pour revenir au menu (Échap),
-/// `false` si le joueur ferme la fenêtre. La progression est enregistrée dans les deux cas.
-async fn jouer_partie(personnage: Personnage, plans: &Plans, tuiles: &Tuiles, minicarte: &Texture2D, vignette: &Texture2D) -> bool {
-    let mut partie = Partie::new(personnage);
-    let accueil = match sauvegarde::charger(&mut partie) {
-        Ok(true) => format!("Bon retour, {} ! Tu reprends au niveau {}. {}", personnage.nom(), partie.heros.niveau, AIDE),
-        Ok(false) => format!("{} commence l'aventure à {}. {}", personnage.nom(), personnage.lieu_de_depart(), AIDE),
-        Err(erreur) => format!("{} Nouvelle partie.", erreur),
-    };
+/// les animations, puis on redessine tout. La progression est enregistrée à la fin.
+///
+/// À deux, l'hôte fait tourner le jeu pour les deux joueurs et envoie l'état à l'invité ;
+/// l'invité envoie ses actions et dessine ce qu'il reçoit.
+async fn jouer_partie(mut partie: Partie, mut role: Role, accueil: &str, plans: &Plans, tuiles: &Tuiles, minicarte: &Texture2D, vignette: &Texture2D) -> Fin {
     let mut affichage = Affichage::nouveau(&partie);
-    affichage.afficher_message(&accueil);
+    affichage.afficher_message(accueil);
     let mut depuis_matteo = 0.0;
     let mut dernier_biome = partie.biome_du_heros();
 
@@ -478,8 +571,33 @@ async fn jouer_partie(personnage: Personnage, plans: &Plans, tuiles: &Tuiles, mi
         let dt = get_frame_time().min(0.05);
         if is_quit_requested() {
             enregistrer(&mut partie, &mut affichage);
-            return false;
+            return Fin::Fermer;
         }
+        // ce que l'autre joueur a envoyé depuis la dernière image
+        let mut depart = None;
+        match &mut role {
+            Role::Solo => {}
+            Role::Hote(hote) => match hote.jouer_les_actions(&mut partie) {
+                Ok(evenements) => {
+                    for evenement in evenements {
+                        affichage.montrer(&evenement, &partie);
+                    }
+                }
+                Err(erreur) => depart = Some(erreur),
+            },
+            Role::Invite(invite) => {
+                if let Err(erreur) = suivre_l_hote(invite, &mut partie, &mut affichage, dt) {
+                    enregistrer(&mut partie, &mut affichage);
+                    return Fin::Menu(format!("{} Ta progression est enregistrée.", erreur));
+                }
+            }
+        }
+        if let Some(erreur) = depart {
+            continuer_seul(&mut role, &mut partie, &mut affichage, &erreur);
+        }
+        let je_fais_tourner_le_jeu = !matches!(role, Role::Invite(_));
+        // à deux, le jeu ne s'arrête pas quand l'un des joueurs ouvre un panneau
+        let en_marche = je_fais_tourner_le_jeu && (affichage.panneau == Panneau::Aucun || partie.compagnon.is_some());
         // Matteo surgit près du héros à chaque changement de biome, et sinon toutes les minutes
         // (pas pendant qu'on lit la carte ou le sac).
         depuis_matteo += dt;
@@ -492,7 +610,7 @@ async fn jouer_partie(personnage: Personnage, plans: &Plans, tuiles: &Tuiles, mi
             dernier_biome = biome;
         }
         let c_est_l_heure = depuis_matteo > PERIODE_MATTEO || (change_de_biome && depuis_matteo > ATTENTE_MIN_MATTEO);
-        if c_est_l_heure && affichage.panneau == Panneau::Aucun {
+        if c_est_l_heure && en_marche && affichage.panneau == Panneau::Aucun {
             depuis_matteo = 0.0;
             if let Some(evenement) = partie.faire_apparaitre_matteo() {
                 affichage.afficher_message(&texte_evenement(&evenement, &partie));
@@ -500,7 +618,7 @@ async fn jouer_partie(personnage: Personnage, plans: &Plans, tuiles: &Tuiles, mi
             }
         }
         // Les monstres et les animaux se promènent (pas pendant qu'on lit la carte ou le sac).
-        if affichage.panneau == Panneau::Aucun {
+        if en_marche {
             affichage.depuis_mobs += dt;
             if affichage.depuis_mobs > PERIODE_MOBS {
                 affichage.depuis_mobs = 0.0;
@@ -513,6 +631,14 @@ async fn jouer_partie(personnage: Personnage, plans: &Plans, tuiles: &Tuiles, mi
             for evenement in avancer_combat(&mut partie, dt) {
                 mort = mort || matches!(evenement, Evenement::HerosMort);
                 affichage.montrer(&evenement, &partie);
+                if let Role::Hote(hote) = &mut role {
+                    hote.raconter(&evenement, &partie);
+                }
+            }
+            if let Role::Hote(hote) = &mut role {
+                for evenement in hote.raconter_au_compagnon(&mut partie) {
+                    affichage.montrer(&evenement, &partie);
+                }
             }
             // à la mort, on sauvegarde tout de suite : le sac est gardé
             if mort {
@@ -520,7 +646,7 @@ async fn jouer_partie(personnage: Personnage, plans: &Plans, tuiles: &Tuiles, mi
             }
         }
         // Matteo poursuivi avance d'une case à chaque fin de pas.
-        if partie.poursuite().is_some() {
+        if je_fais_tourner_le_jeu && partie.poursuite().is_some() {
             affichage.pas_matteo += dt / DUREE_PAS_MATTEO;
             while affichage.pas_matteo >= 1.0 {
                 affichage.pas_matteo -= 1.0;
@@ -536,23 +662,45 @@ async fn jouer_partie(personnage: Personnage, plans: &Plans, tuiles: &Tuiles, mi
                     affichage.attendre_relache = true;
                 }
                 Some(ChoixPause::Sauvegarder) => match sauvegarde::enregistrer(&mut partie) {
-                    Ok(()) => affichage.afficher_message("Partie sauvegardée : tu réapparaîtras ici."),
+                    Ok(()) => {
+                        affichage.afficher_message("Partie sauvegardée : tu réapparaîtras ici.");
+                        if let Role::Invite(invite) = &mut role {
+                            // en cas d'échec, la coupure sera vue à la prochaine lecture
+                            let _ = invite.envoyer_point(partie.point_de_reapparition);
+                        }
+                    }
                     Err(erreur) => affichage.afficher_message(&erreur),
                 },
                 Some(ChoixPause::Quitter) => {
                     enregistrer(&mut partie, &mut affichage);
-                    return true;
+                    return Fin::Menu(String::new());
                 }
                 None => {}
             }
         }
         if let Some(action) = lire_action(&mut affichage, &partie) {
-            match partie.executer(action) {
-                Some(evenement) => affichage.montrer(&evenement, &partie),
-                None => {
-                    enregistrer(&mut partie, &mut affichage);
-                    return true;
+            if let Role::Invite(invite) = &mut role {
+                // l'invité ne joue pas lui-même : il demande à l'hôte
+                let _ = invite.envoyer_action(&action);
+                affichage.attend_l_hote = true;
+            } else {
+                match partie.executer(action) {
+                    Some(evenement) => {
+                        affichage.montrer(&evenement, &partie);
+                        if let Role::Hote(hote) = &mut role {
+                            hote.raconter(&evenement, &partie);
+                        }
+                    }
+                    None => {
+                        enregistrer(&mut partie, &mut affichage);
+                        return Fin::Menu(String::new());
+                    }
                 }
+            }
+        }
+        if let Role::Hote(hote) = &mut role {
+            if let Err(erreur) = hote.envoyer(&partie, dt) {
+                continuer_seul(&mut role, &mut partie, &mut affichage, &erreur);
             }
         }
         // la carte du monde ne s'ouvre que dans le monde
@@ -591,7 +739,7 @@ async fn jouer_partie(personnage: Personnage, plans: &Plans, tuiles: &Tuiles, mi
             }
             Panneau::Mort => {
                 if let Some(gris) = &affichage.ecran_gris {
-                    pause::dessiner_mort(gris);
+                    pause::dessiner_mort(gris, partie.lieu() != Lieu::Monde && partie.compagnon_vivant());
                 }
             }
             Panneau::Aucun => {
@@ -603,6 +751,55 @@ async fn jouer_partie(personnage: Personnage, plans: &Plans, tuiles: &Tuiles, mi
         }
         next_frame().await;
     }
+}
+
+/// L'invité est parti : l'hôte continue la partie tout seul.
+fn continuer_seul(role: &mut Role, partie: &mut Partie, affichage: &mut Affichage, erreur: &str) {
+    *role = Role::Solo;
+    partie.dire_au_revoir();
+    affichage.afficher_message(&format!("{} Tu continues seul.", erreur));
+}
+
+/// Chez l'invité : applique l'état et les nouvelles reçus de l'hôte, et fait glisser ce qui bouge.
+fn suivre_l_hote(invite: &mut Invite, partie: &mut Partie, affichage: &mut Affichage, dt: f32) -> Result<(), String> {
+    affichage.depuis_mobs += dt;
+    affichage.pas_matteo = (affichage.pas_matteo + dt / DUREE_PAS_MATTEO).min(1.0);
+    avancer_sans_blesser(partie, dt);
+
+    let monstres: Vec<Position> = partie.monstres.iter().map(|m| m.position).collect();
+    let animaux: Vec<Position> = partie.animaux.iter().map(|a| a.position).collect();
+    let lieu = partie.lieu();
+    let pas_matteo = partie.poursuite().map(|p| p.pas());
+    let mut nouvelles = Vec::new();
+    invite.recevoir(partie, &mut nouvelles)?;
+
+    // quelqu'un a bougé : il glissera de son ancienne case à la nouvelle
+    let a_bouge = !partie.monstres.iter().map(|m| m.position).eq(monstres.iter().copied())
+        || !partie.animaux.iter().map(|a| a.position).eq(animaux.iter().copied());
+    if a_bouge {
+        // une liste qui a changé de taille ne se compare plus case à case : pas de glissade
+        let memes = lieu == partie.lieu();
+        affichage.anciens_monstres = if memes && monstres.len() == partie.monstres.len() { monstres } else { Vec::new() };
+        affichage.anciens_animaux = if memes && animaux.len() == partie.animaux.len() { animaux } else { Vec::new() };
+        affichage.depuis_mobs = 0.0;
+    }
+    if partie.poursuite().map(|p| p.pas()) != pas_matteo {
+        affichage.pas_matteo = 0.0;
+    }
+    for nouvelle in nouvelles {
+        match nouvelle {
+            Nouvelle::Texte(texte) => affichage.afficher_message(&texte),
+            Nouvelle::Evenement(evenement) => {
+                affichage.montrer(&evenement, partie);
+                // à la mort, on sauvegarde tout de suite, comme en solo
+                if let Evenement::HerosMort = evenement {
+                    enregistrer(partie, affichage);
+                }
+            }
+        }
+    }
+    affichage.attend_l_hote = invite.attend_une_reponse();
+    Ok(())
 }
 
 /// Dessine le lieu du héros (le monde, une tour ou chez Dimitri), puis les infos par-dessus.
@@ -692,7 +889,7 @@ fn lire_action(affichage: &mut Affichage, partie: &Partie) -> Option<Action> {
     let droit = is_mouse_button_down(MouseButton::Right);
     // juste après un clic sur un bouton, on attend que la souris soit relâchée
     affichage.attendre_relache = affichage.attendre_relache && (gauche || droit);
-    if (gauche || droit) && !affichage.attendre_relache && partie.recharge_heros <= 0.0 {
+    if (gauche || droit) && !affichage.attendre_relache && !affichage.attend_l_hote && partie.recharge_heros <= 0.0 {
         let visee = visee_souris(partie, affichage);
         let angle = angle_vers_souris(partie, affichage);
         affichage.regard = regard_selon(angle);
@@ -703,7 +900,7 @@ fn lire_action(affichage: &mut Affichage, partie: &Partie) -> Option<Action> {
         }
         return Some(Action::LancerSort(visee));
     }
-    if affichage.attente > 0.0 || !affichage.arrive(partie) {
+    if affichage.attente > 0.0 || affichage.attend_l_hote || !affichage.arrive(partie) {
         return None;
     }
     let (action, regard) = if is_key_down(KeyCode::Z) || is_key_down(KeyCode::Up) {
@@ -1566,11 +1763,8 @@ fn dessiner_objets_et_personnages(partie: &Partie, plan: &Plan, tuiles: &Tuiles,
             if position == partie.heros.position {
                 continue;
             }
-            if let Some(compagnon) = &partie.compagnon {
-                if compagnon.heros.position == position {
-                    dessiner_compagnon(tuiles, compagnon, px, py, affichage.temps);
-                    continue;
-                }
+            if partie.compagnon_en(position) {
+                continue;
             }
             let rebond = ((affichage.temps * 4.0 + x as f32).sin() * 1.5).round() * ECHELLE / 3.0;
             if let Some(index) = partie.pnj_en(position) {
@@ -1615,6 +1809,11 @@ fn dessiner_objets_et_personnages(partie: &Partie, plan: &Plan, tuiles: &Tuiles,
         // le logo "eseo" sur la façade du grand hall, derrière l'arène
         if partie.lieu() == Lieu::Monde && y == logo.y {
             dessiner_logo_eseo(logo, camera);
+        }
+        if let (Some(compagnon), Some(affiche)) = (&partie.compagnon, &affichage.compagnon) {
+            if y == affiche.y.round() as i32 {
+                dessiner_compagnon(tuiles, compagnon, affiche, camera, affichage.temps);
+            }
         }
         if y == rangee_heros {
             dessiner_heros(partie, tuiles, camera, affichage);
@@ -2062,55 +2261,55 @@ fn est_phare(carte: &Carte, x: i32, y: i32) -> bool {
     carte.case(Position { x, y }) == Some(Case::Phare)
 }
 
-/// Le héros de l'autre joueur, de face sur sa case, avec sa monture s'il en a une, et son nom.
-fn dessiner_compagnon(tuiles: &Tuiles, compagnon: &Compagnon, px: f32, py: f32, temps: f32) {
-    let perso = &tuiles.heros[numero_planche(compagnon.personnage)];
-    let mut hauteur = 0.0;
-    match &compagnon.heros.monture {
-        Some(Monture::Animal(animal)) => {
-            let image = &image_animal(tuiles, &animal.espece)[0];
-            ombre(px, py, image.width() * 1.2);
-            poser(image, px, py, -2.0, false);
-            hauteur = -(image.height() * 0.55).round() * ECHELLE;
-            poser(&perso.images[0][0], px, py, -2.0 + hauteur, false);
-        }
-        Some(Monture::Mathis(_)) => dessiner_heros_sur_mathis(tuiles, perso, px, py, 0, false, 0, temps),
-        None => {
-            ombre(px, py, 14.0);
-            poser(&perso.images[0][0], px, py, -2.0, false);
-        }
-    }
-    // son nom au-dessus de la tête, pour le reconnaître
-    let nom = compagnon.personnage.nom();
-    let l = measure_text(nom, None, 18, 1.0).width;
-    let haut = py + TAILLE_CASE - perso.images[0][0].height() * ECHELLE + hauteur;
-    rectangle_arrondi(px + TAILLE_CASE / 2.0 - l / 2.0 - 6.0, haut - 26.0, l + 12.0, 20.0, 6.0, Color::new(0.1, 0.25, 0.5, 0.8));
-    draw_text(nom, px + TAILLE_CASE / 2.0 - l / 2.0, haut - 11.0, 18.0, WHITE);
+/// Le héros de l'autre joueur, avec son nom et sa vie au-dessus de la tête.
+fn dessiner_compagnon(tuiles: &Tuiles, compagnon: &Compagnon, affiche: &CompagnonAffiche, camera: (f32, f32), temps: f32) {
+    let (px, py) = a_l_ecran(affiche.x, affiche.y, camera);
+    let monture = compagnon.heros.monture.as_ref();
+    dessiner_personnage(tuiles, compagnon.personnage, monture, (px, py), affiche.regard, affiche.marche, temps);
+    let hauteur = match monture {
+        None => 22.0,
+        Some(Monture::Animal(animal)) => 18.0 + (image_animal(tuiles, &animal.espece)[0].height() * 0.45).round(),
+        Some(Monture::Mathis(_)) => 22.0 + tuiles.mathis[0][0].height() - 6.0,
+    };
+    let haut = py + TAILLE_CASE - hauteur * ECHELLE;
+    let mort = compagnon.heros.competences.pv <= 0.0;
+    let nom = if mort { format!("{} (K.O.)", compagnon.personnage.nom()) } else { String::from(compagnon.personnage.nom()) };
+    let l = measure_text(&nom, None, 18, 1.0).width;
+    let milieu = px + TAILLE_CASE / 2.0;
+    rectangle_arrondi(milieu - l / 2.0 - 6.0, haut - 36.0, l + 12.0, 20.0, 6.0, Color::new(0.1, 0.25, 0.5, 0.8));
+    draw_text(&nom, milieu - l / 2.0, haut - 21.0, 18.0, WHITE);
+    barre_de_vie(milieu, haut - 11.0, 44.0, &compagnon.heros.competences);
 }
 
 /// Le héros choisi, avec son animation de marche, sur sa monture s'il en a une.
 fn dessiner_heros(partie: &Partie, tuiles: &Tuiles, camera: (f32, f32), affichage: &Affichage) {
-    let (px, py) = a_l_ecran(affichage.x, affichage.y, camera);
-    let en_marche = affichage.marche > 0.0;
+    let place = a_l_ecran(affichage.x, affichage.y, camera);
+    dessiner_personnage(tuiles, partie.personnage, partie.heros.monture.as_ref(), place, affichage.regard, affichage.marche, affichage.temps);
+}
+
+/// Un des trois héros, là où il est à l'écran. `marche` : temps passé à marcher (0 à l'arrêt).
+fn dessiner_personnage(tuiles: &Tuiles, personnage: Personnage, monture: Option<&Monture>, place: (f32, f32), regard: Regard, marche: f32, temps: f32) {
+    let (px, py) = place;
+    let en_marche = marche > 0.0;
     // les 4 images de marche de la planche, une tous les demi-pas
-    let etape = if en_marche { ((affichage.marche / (DUREE_PAS / 2.0)) as usize) % 4 } else { 0 };
+    let etape = if en_marche { ((marche / (DUREE_PAS / 2.0)) as usize) % 4 } else { 0 };
     let image = etape % 2;
 
     // de profil, les héros regardent vers la gauche : on retourne l'image pour la droite
-    let (orientation, retourner) = match affichage.regard {
+    let (orientation, retourner) = match regard {
         Regard::Bas => (0, false),
         Regard::Haut => (1, false),
         Regard::Gauche => (2, false),
         Regard::Droite => (2, true),
     };
 
-    let heros = numero_planche(partie.personnage);
-    match &partie.heros.monture {
+    let heros = numero_planche(personnage);
+    match monture {
         Some(Monture::Animal(animal)) => {
             // l'animal monté, et le héros assis sur son dos
             let monture = &image_animal(tuiles, &animal.espece)[image];
             ombre(px, py, monture.width() * 1.2);
-            poser(monture, px, py, -2.0, affichage.regard == Regard::Droite);
+            poser(monture, px, py, -2.0, regard == Regard::Droite);
             // assis : immobile (pas d'image de marche) et sans les jambes, cachées par l'animal
             let assis = &tuiles.heros[heros].images[orientation][0];
             let lignes = 18.0;
@@ -2128,7 +2327,7 @@ fn dessiner_heros(partie: &Partie, tuiles: &Tuiles, camera: (f32, f32), affichag
         }
         Some(Monture::Mathis(_)) => {
             // le bug : le héros sur les épaules de Mathis, d'un seul dessin
-            dessiner_heros_sur_mathis(tuiles, &tuiles.heros[heros], px, py, orientation, retourner, etape, affichage.temps);
+            dessiner_heros_sur_mathis(tuiles, &tuiles.heros[heros], px, py, orientation, retourner, etape, temps);
             return;
         }
         None => ombre(px, py, 14.0),
@@ -2440,6 +2639,11 @@ fn dessiner_interieur(partie: &Partie, tuiles: &Tuiles, camera: (f32, f32), affi
             let (_, h) = meuble.taille();
             if position.y + h - 1 == y {
                 dessiner_meuble(tuiles, *meuble, *position, camera, temps);
+            }
+        }
+        if let (Some(compagnon), Some(affiche)) = (&partie.compagnon, &affichage.compagnon) {
+            if y == affiche.y.round() as i32 {
+                dessiner_compagnon(tuiles, compagnon, affiche, camera, affichage.temps);
             }
         }
         if y == rangee_heros {
@@ -2849,6 +3053,13 @@ fn dessiner_minicarte(minicarte: &Texture2D, partie: &Partie, tuiles: &Tuiles, a
     draw_circle_lines(hx, hy, 7.0 + 6.0 * pulsation, 2.0, Color::new(0.95, 0.2, 0.2, 1.0 - 0.6 * pulsation));
     draw_circle(hx, hy, 5.0, WHITE);
     draw_circle(hx, hy, 3.5, rgb(230, 40, 40));
+    // le compagnon : un point bleu avec son nom
+    if let Some(compagnon) = &partie.compagnon {
+        let (cx, cy) = point(partie.carte.position_exterieure(compagnon.heros.position));
+        draw_circle(cx, cy, 5.0, WHITE);
+        draw_circle(cx, cy, 3.5, rgb(40, 110, 230));
+        texte_ombre(compagnon.personnage.nom(), cx + 9.0, cy + 5.0, 18.0, rgb(150, 200, 255));
+    }
     let etiquette = format!("{}  ({}, {})", partie.heros.nom, heros.x, heros.y);
     let l = measure_text(&etiquette, None, 18, 1.0).width;
     // l'étiquette reste dans la carte, même près d'un bord

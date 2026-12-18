@@ -9,13 +9,14 @@ use macroquad::input::{is_key_pressed, is_mouse_button_pressed, is_quit_requeste
 use macroquad::math::{vec2, Rect};
 use macroquad::shapes::draw_rectangle;
 use macroquad::text::measure_text;
-use macroquad::texture::{draw_texture_ex, render_target, DrawTextureParams, FilterMode, RenderTarget, Texture2D};
+use macroquad::texture::{draw_texture_ex, render_target, DrawTextureParams, FilterMode, RenderTarget};
 use macroquad::time::get_frame_time;
 use macroquad::window::{clear_background, next_frame, screen_height, screen_width};
 
+use super::multijoueur::Decor;
 use super::{
-    dessiner_objets_et_personnages, dessiner_sols, numero_planche, rectangle_arrondi, rgb, taille, texte_ombre,
-    Affichage, Plan, Tuiles, VUE_HAUTEUR, VUE_LARGEUR,
+    couper_en_lignes, dessiner_objets_et_personnages, dessiner_sols, numero_planche, rectangle_arrondi, rgb, taille, texte_ombre,
+    Affichage, Tuiles, VUE_HAUTEUR, VUE_LARGEUR,
 };
 use crate::fonctionnement::sauvegarde;
 use crate::mode_de_jeu::parties::{Partie, Personnage, PERSONNAGES};
@@ -65,7 +66,8 @@ impl Fond {
     }
 
     /// Dessine un morceau de la carte, flou et assombri, sur tout l'écran.
-    fn dessiner(&mut self, vitrine: &Partie, plan: &Plan, tuiles: &Tuiles, vignette: &Texture2D, dt: f32) {
+    pub fn dessiner(&mut self, decor: &Decor, dt: f32) {
+        let Decor { vitrine, plan, tuiles, vignette } = *decor;
         self.affichage.temps += dt;
         let temps = self.affichage.temps;
         let numero = (temps / DUREE_VUE) as usize % VUES.len();
@@ -106,23 +108,33 @@ enum Ecran {
     ChoixHeros,
 }
 
-/// Affiche le menu jusqu'à ce que le joueur choisisse un héros pour une partie solo.
+/// Ce que le joueur veut faire, dans l'ordre des boutons de l'écran titre.
+#[derive(Clone, Copy)]
+pub enum Mode {
+    Solo,
+    Creer,
+    Rejoindre,
+}
+
+const MODES: [Mode; 3] = [Mode::Solo, Mode::Creer, Mode::Rejoindre];
+
+/// Affiche le menu jusqu'à ce que le joueur choisisse un mode de jeu et un héros.
+/// `message` : ce qu'il faut lui dire en arrivant (une connexion perdue, par exemple).
 ///
 /// Renvoie `None` si le joueur quitte le jeu (Échap sur l'écran titre, ou fermeture de la fenêtre).
-pub async fn choisir(fond: &mut Fond, vitrine: &Partie, plan: &Plan, tuiles: &Tuiles, vignette: &Texture2D) -> Option<Personnage> {
+pub async fn choisir(fond: &mut Fond, decor: &Decor<'_>, message: &str) -> Option<(Mode, Personnage)> {
+    let tuiles = decor.tuiles;
     let mut ecran = Ecran::Titre;
     let mut bouton = 0;
     let mut heros = 2; // Martin, au milieu de l'écran
     let mut niveaux = [None; 3];
-    let mut annonce = 0.0; // temps restant pour le message « bientôt disponible »
 
     loop {
         if is_quit_requested() {
             return None;
         }
         let dt = get_frame_time().min(0.05);
-        annonce -= dt;
-        fond.dessiner(vitrine, plan, tuiles, vignette, dt);
+        fond.dessiner(decor, dt);
         let temps = fond.affichage.temps;
 
         match ecran {
@@ -140,15 +152,11 @@ pub async fn choisir(fond: &mut Fond, vitrine: &Partie, plan: &Plan, tuiles: &Tu
                 }
                 let clic = is_mouse_button_pressed(MouseButton::Left) && sous_la_souris(&zones).is_some();
                 if clic || is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::Space) {
-                    if bouton == 0 {
-                        // on lit les sauvegardes une fois, en entrant dans l'écran de choix
-                        for (i, personnage) in PERSONNAGES.iter().enumerate() {
-                            niveaux[i] = sauvegarde::niveau_enregistre(*personnage);
-                        }
-                        ecran = Ecran::ChoixHeros;
-                    } else {
-                        annonce = 3.0;
+                    // on lit les sauvegardes une fois, en entrant dans l'écran de choix
+                    for (i, personnage) in PERSONNAGES.iter().enumerate() {
+                        niveaux[i] = sauvegarde::niveau_enregistre(*personnage);
                     }
+                    ecran = Ecran::ChoixHeros;
                 }
                 if is_key_pressed(KeyCode::Escape) {
                     return None;
@@ -156,12 +164,7 @@ pub async fn choisir(fond: &mut Fond, vitrine: &Partie, plan: &Plan, tuiles: &Tu
                 for (i, texte) in BOUTONS.iter().enumerate() {
                     dessiner_bouton(zones[i], texte, i == bouton);
                 }
-                if annonce > 0.0 {
-                    let texte = "Le multijoueur arrive bientôt !";
-                    let l = measure_text(texte, None, 26, 1.0).width;
-                    let opacite = annonce.min(1.0);
-                    texte_ombre(texte, (screen_width() - l) / 2.0, zones[2].y + zones[2].h + 50.0, 26.0, Color::new(1.0, 0.85, 0.45, opacite));
-                }
+                ecrire_au_milieu(message, zones[2].y + zones[2].h + 50.0, 24, rgb(255, 217, 115));
                 dessiner_aide("Flèches ou souris pour choisir, Entrée pour valider, Échap pour quitter");
             }
             Ecran::ChoixHeros => {
@@ -178,7 +181,7 @@ pub async fn choisir(fond: &mut Fond, vitrine: &Partie, plan: &Plan, tuiles: &Tu
                 }
                 let clic = is_mouse_button_pressed(MouseButton::Left) && sous_la_souris(&zones).is_some();
                 if clic || is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::Space) {
-                    return Some(PERSONNAGES[heros]);
+                    return Some((MODES[bouton], PERSONNAGES[heros]));
                 }
                 if is_key_pressed(KeyCode::Escape) {
                     ecran = Ecran::Titre;
@@ -194,7 +197,7 @@ pub async fn choisir(fond: &mut Fond, vitrine: &Partie, plan: &Plan, tuiles: &Tu
 }
 
 /// Le titre du jeu en haut de l'écran, et une ligne en dessous.
-fn dessiner_titre(sous_titre: &str) {
+pub fn dessiner_titre(sous_titre: &str) {
     let titre = "RUST IN PEACE";
     let l = measure_text(titre, None, 110, 1.0).width;
     let x = (screen_width() - l) / 2.0;
@@ -205,8 +208,16 @@ fn dessiner_titre(sous_titre: &str) {
     texte_ombre(sous_titre, (screen_width() - l) / 2.0, 214.0, 32.0, rgb(235, 225, 210));
 }
 
+/// Un texte centré, à cette hauteur ; il passe à la ligne s'il est trop long.
+pub fn ecrire_au_milieu(texte: &str, y: f32, taille_police: u16, couleur: Color) {
+    for (n, ligne) in couper_en_lignes(texte, screen_width() * 0.8, taille_police).iter().enumerate() {
+        let l = measure_text(ligne, None, taille_police, 1.0).width;
+        texte_ombre(ligne, (screen_width() - l) / 2.0, y + n as f32 * (taille_police as f32 + 6.0), taille_police as f32, couleur);
+    }
+}
+
 /// Une ligne d'aide en bas de l'écran.
-fn dessiner_aide(texte: &str) {
+pub fn dessiner_aide(texte: &str) {
     let l = measure_text(texte, None, 20, 1.0).width;
     texte_ombre(texte, (screen_width() - l) / 2.0, screen_height() - 24.0, 20.0, Color::new(1.0, 1.0, 1.0, 0.75));
 }

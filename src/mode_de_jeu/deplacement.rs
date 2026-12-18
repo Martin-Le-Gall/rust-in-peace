@@ -81,6 +81,7 @@ pub enum Action {
 }
 
 /// Ce qui s'est passé après une action, pour que l'affichage le montre.
+#[derive(Clone)]
 pub enum Evenement {
     /// Le héros a avancé.
     ADeplace,
@@ -407,8 +408,8 @@ pub fn descendre(partie: &mut Partie) -> Evenement {
 /// Les autres se promènent : chacun a une chance sur `CHANCE_DE_BOUGER` de faire un pas
 /// au hasard, si la case est libre et de son biome (et qu'un animal peut y vivre).
 pub fn deplacer_mobs(partie: &mut Partie) {
-    let heros = partie.heros.position;
     for index in 0..partie.monstres.len() {
+        let heros = partie.heros_le_plus_proche(partie.monstres[index].position);
         // le tirage au sort d'abord : il modifie le hasard de la partie
         let au_hasard = pas_au_hasard(partie, partie.monstres[index].position);
         let monstre = &partie.monstres[index];
@@ -426,7 +427,7 @@ pub fn deplacer_mobs(partie: &mut Partie) {
         };
         let cible = if poursuit && distance(monstre.position, heros) <= DETECTION_MONSTRE {
             let tireur = matches!(facon_d_attaquer(&monstre.type_monstre), FaconDAttaquer::Distance(_));
-            pas_de_poursuite(partie, monstre.position, monstre.competences.portee, tireur, &peut_aller)
+            pas_de_poursuite(partie, heros, monstre.position, monstre.competences.portee, tireur, &peut_aller)
         } else {
             au_hasard.filter(|p| peut_aller(*p))
         };
@@ -436,6 +437,7 @@ pub fn deplacer_mobs(partie: &mut Partie) {
     }
 
     for index in 0..partie.animaux.len() {
+        let heros = partie.heros_le_plus_proche(partie.animaux[index].position);
         let au_hasard = pas_au_hasard(partie, partie.animaux[index].position);
         let animal = &partie.animaux[index];
         if arme_un_coup(partie, animal.position) {
@@ -449,7 +451,7 @@ pub fn deplacer_mobs(partie: &mut Partie) {
         let cible = match &animal.competences {
             // seuls les animaux agressifs ont des stats de combat
             Some(c) if distance(animal.position, heros) <= DETECTION_ANIMAL => {
-                pas_de_poursuite(partie, animal.position, c.portee, false, &peut_aller)
+                pas_de_poursuite(partie, heros, animal.position, c.portee, false, &peut_aller)
             }
             Some(_) | None => au_hasard.filter(|p| peut_aller(*p)),
         };
@@ -464,8 +466,7 @@ pub fn deplacer_mobs(partie: &mut Partie) {
 /// Au corps à corps, il va vers une case au contact du héros. Un tireur reste là s'il
 /// a le héros à portée et en vue, recule si le héros est au contact, et sinon cherche
 /// une case d'où il pourra tirer.
-fn pas_de_poursuite(partie: &Partie, depart: Position, portee: u32, tireur: bool, peut_aller: &dyn Fn(Position) -> bool) -> Option<Position> {
-    let heros = partie.heros.position;
+fn pas_de_poursuite(partie: &Partie, heros: Position, depart: Position, portee: u32, tireur: bool, peut_aller: &dyn Fn(Position) -> bool) -> Option<Position> {
     let ecart = distance(depart, heros);
     if !tireur {
         if ecart <= 1 {
@@ -567,7 +568,7 @@ fn case_libre_pour_un_mob(partie: &Partie, position: Position) -> bool {
 
 /// Indique si le héros peut poser le pied sur cette case : terrain praticable,
 /// et ni PNJ, ni monstre, ni animal, ni boss dessus.
-fn case_libre_a_pied(partie: &Partie, position: Position) -> bool {
+pub fn case_libre_a_pied(partie: &Partie, position: Position) -> bool {
     let praticable = match partie.carte_actuelle().case(position) {
         Some(case) => case.est_praticable(),
         None => false,

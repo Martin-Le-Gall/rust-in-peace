@@ -43,6 +43,12 @@ Ce qui est fait :
 - **Montures :** animaux chevauchables. Il y a aussi le bug volontaire qui permet de monter sur Mathis.
 - **Sauvegarde :** un fichier texte par héros dans `sauvegardes/`. Elle garde la position, le niveau,
   l'xp et les stats. Si le héros est dans une tour, on enregistre la case devant sa porte.
+- **Multijoueur coopératif :** deux joueurs, port TCP 7878 (« Créer un jeu » / « Rejoindre un jeu »).
+  L'hôte fait tourner tout le jeu ; l'invité envoie ses actions et reçoit l'état en une ligne de texte.
+  `partie.heros` est toujours le héros du joueur local, l'autre est `partie.compagnon` ; pour agir à sa
+  place, on appelle `changer_de_point_de_vue()` avant et après. Les deux changent de lieu ensemble, et
+  partagent l'xp à moins de 20 cases. Une nouvelle `Action` se traduit dans `protocole.rs`, un nouveau
+  monstre ou animal dans `etat.rs`.
 
 Ce qui reste à faire :
 
@@ -84,6 +90,8 @@ Le symbole des meubles de chez Dimitri (`Case::Meuble`) est devenu `j`, pour lai
 - `mode_de_jeu/` : `parties.rs` (`Partie`, `Lieu`, Matteo, peuplement), `deplacement.rs`
   (actions, déplacements, montures, mobs), `combat.rs` (vide).
 - `personnages/` : héros, monstres, animaux, PNJ, boss.
-- `fonctionnement/` : `graphique.rs` (boucle de jeu et dessin ; `graphique/menu.rs`,
+- `reseau/` : `connexion.rs` (TCP sans bloquer), `protocole.rs` (actions), `etat.rs` (tout le jeu en
+  une ligne), `nouvelles.rs` (événements et textes), `session.rs` (`Hote`, `Invite`, et les tests).
+- `fonctionnement/` : `graphique.rs` (boucle de jeu et dessin ; `graphique/menu.rs`, `graphique/multijoueur.rs`,
   `graphique/inventaire.rs`), `pixels.rs` (le pixel art : dessiné par le code, sauf les héros, Matteo, Maëlys et Pimprenelle, découpés dans des PNG de `assets/`), `terminal.rs`,
   `messages.rs` (les textes communs aux deux modes), `sauvegarde.rs`.

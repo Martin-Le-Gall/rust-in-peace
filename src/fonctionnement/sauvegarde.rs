@@ -12,6 +12,7 @@ use crate::arsenal::inventaire::Inventaire;
 use crate::arsenal::objets::{Arme, Armure, Emplacement, Objet, Potion, TypeArmure};
 use crate::mode_de_jeu::deplacement::Position;
 use crate::mode_de_jeu::parties::{Lieu, Partie, Personnage};
+use crate::personnages::heros::Heros;
 
 /// Dossier des sauvegardes, à côté de là où on lance le jeu.
 const DOSSIER: &str = "sauvegardes";
@@ -34,9 +35,24 @@ pub fn enregistrer(partie: &mut Partie) -> Result<(), String> {
         (false, Lieu::Monde) => partie.heros.position,
         (false, Lieu::Tour(_) | Lieu::Arene) => partie.position_dans_le_monde(),
     };
-    let heros = &partie.heros;
+    let pv = if mort { partie.heros.competences.pv_max } else { partie.heros.competences.pv };
+    let texte = texte_heros(&partie.heros, position, pv);
+    if let Err(erreur) = fs::create_dir_all(DOSSIER) {
+        return Err(format!("Impossible de créer le dossier {} : {}", DOSSIER, erreur));
+    }
+    match fs::write(chemin(partie.personnage), texte) {
+        Ok(()) => {
+            partie.point_de_reapparition = position;
+            Ok(())
+        }
+        Err(erreur) => Err(format!("Impossible d'écrire la sauvegarde : {}", erreur)),
+    }
+}
+
+/// La progression d'un héros en lignes `cle=valeur`, avec cette position et ces PV.
+/// (Sert aussi à envoyer un héros à l'autre joueur, voir `reseau/etat.rs`.)
+pub fn texte_heros(heros: &Heros, position: Position, pv: f32) -> String {
     let c = &heros.competences;
-    let pv = if mort { c.pv_max } else { c.pv };
     let mut texte = format!(
         "x={}\ny={}\nniveau={}\nxp={}\nxp_max={}\npoints={}\npv={}\npv_max={}\nforce={}\nportee={}\nregeneration={}\ndefense={}\nvitesse_attaque={}\n",
         position.x,
@@ -54,16 +70,7 @@ pub fn enregistrer(partie: &mut Partie) -> Result<(), String> {
         c.vitesse_attaque,
     );
     texte += &texte_inventaire(&heros.inventaire);
-    if let Err(erreur) = fs::create_dir_all(DOSSIER) {
-        return Err(format!("Impossible de créer le dossier {} : {}", DOSSIER, erreur));
-    }
-    match fs::write(chemin(partie.personnage), texte) {
-        Ok(()) => {
-            partie.point_de_reapparition = position;
-            Ok(())
-        }
-        Err(erreur) => Err(format!("Impossible d'écrire la sauvegarde : {}", erreur)),
-    }
+    texte
 }
 
 /// L'inventaire en lignes `cle=valeur` : un repère `inventaire`, l'équipement porté,
@@ -97,16 +104,30 @@ pub fn charger(partie: &mut Partie) -> Result<bool, String> {
         Ok(texte) => texte,
         Err(_) => return Ok(false),
     };
-    let mut position = partie.heros.position;
-    let heros = &mut partie.heros;
+    let depart = partie.heros.position;
+    let resultat = lire_heros(&texte, &mut partie.heros);
+    // On ne reprend la position que si le héros peut y être à pied
+    // (s'il était sur un dauphin en pleine mer, il repart de son point de départ).
+    let position = partie.heros.position;
+    partie.heros.position = depart;
+    resultat?;
+    if place_a_pied(partie, position) {
+        partie.heros.position = position;
+    }
+    partie.point_de_reapparition = partie.heros.position;
+    Ok(true)
+}
+
+/// Relit un héros écrit par `texte_heros`.
+pub fn lire_heros(texte: &str, heros: &mut Heros) -> Result<(), String> {
     for ligne in texte.lines() {
         let (cle, valeur) = match ligne.split_once('=') {
             Some(morceaux) => morceaux,
             None => continue, // ligne vide
         };
         match cle {
-            "x" => position.x = nombre(valeur)? as i32,
-            "y" => position.y = nombre(valeur)? as i32,
+            "x" => heros.position.x = nombre(valeur)? as i32,
+            "y" => heros.position.y = nombre(valeur)? as i32,
             "niveau" => heros.niveau = nombre(valeur)? as u32,
             "xp" => heros.xp = nombre(valeur)? as u32,
             "xp_max" => heros.xp_max = nombre(valeur)? as u32,
@@ -128,13 +149,7 @@ pub fn charger(partie: &mut Partie) -> Result<bool, String> {
             _ => return Err(format!("Sauvegarde abîmée : clé inconnue « {} »", cle)),
         }
     }
-    // On ne reprend la position que si le héros peut y être à pied
-    // (s'il était sur un dauphin en pleine mer, il repart de son point de départ).
-    if place_a_pied(partie, position) {
-        partie.heros.position = position;
-    }
-    partie.point_de_reapparition = partie.heros.position;
-    Ok(true)
+    Ok(())
 }
 
 /// Le niveau enregistré d'un héros, ou `None` s'il n'a pas encore de sauvegarde.
@@ -223,7 +238,7 @@ fn lire_armure(valeur: &str, emplacement: Emplacement) -> Result<Armure, String>
     Ok(Armure { type_armure, emplacement })
 }
 
-fn texte_element(element: &Element) -> &'static str {
+pub fn texte_element(element: &Element) -> &'static str {
     match element {
         Element::Feu => "feu",
         Element::Eau => "eau",
@@ -232,7 +247,7 @@ fn texte_element(element: &Element) -> &'static str {
     }
 }
 
-fn lire_element(valeur: &str) -> Result<Element, String> {
+pub fn lire_element(valeur: &str) -> Result<Element, String> {
     match valeur {
         "feu" => Ok(Element::Feu),
         "eau" => Ok(Element::Eau),
